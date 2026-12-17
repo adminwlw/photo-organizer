@@ -303,13 +303,6 @@ class SimilarPhotoStatus {
   final List<MediaRecord> cover;
 }
 
-int photoHashDistance(String left, String right) {
-  return _photoHashBitDistance(
-    BigInt.parse(left, radix: 16),
-    BigInt.parse(right, radix: 16),
-  );
-}
-
 int _photoHashBitDistance(BigInt left, BigInt right) {
   var difference = left ^ right;
   var distance = 0;
@@ -879,27 +872,6 @@ class MediaRepository {
       maxDistance: similarityMaxDistance,
     );
     return _similarPhotoGroups(photos, groups);
-  }
-
-  Future<int> cachedSimilarPhotoCount(AppStore store) async {
-    final cachedGroups = await store.similarityGroups(
-      algorithmVersion: similarityAlgorithmVersion,
-      maxDistance: similarityMaxDistance,
-    );
-    final photos = await store.photoRecords();
-    var matches = cachedGroups;
-    if (matches == null) {
-      final hashes = await store.similarityHashes(
-        algorithmVersion: similarityAlgorithmVersion,
-      );
-      matches = await _groupSimilarPhotoHashesReliably({
-        for (final photo in photos) photo.id: ?hashes[photo.id],
-      });
-    }
-    return (await SimilarPhotoReview.load(
-      store,
-      _similarPhotoGroups(photos, matches),
-    )).photoCount;
   }
 
   Future<SimilarPhotoStatus> cachedSimilarPhotoStatus(AppStore store) async {

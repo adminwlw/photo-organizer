@@ -24,9 +24,6 @@ class FakeMediaRepository extends MediaRepository {
   Future<List<SystemCategorySummary>> systemCategories() async => const [];
 
   @override
-  Future<int> cachedSimilarPhotoCount(AppStore store) async => 0;
-
-  @override
   Future<SimilarPhotoStatus> cachedSimilarPhotoStatus(AppStore store) async =>
       const SimilarPhotoStatus(
         hasAnalysis: false,
@@ -158,9 +155,6 @@ class QueuedAlbumsMediaRepository extends FakeMediaRepository {
 
 class SimilarMediaRepository extends FakeMediaRepository {
   int fullSimilarityRequests = 0;
-
-  @override
-  Future<int> cachedSimilarPhotoCount(AppStore store) async => 2;
 
   @override
   Future<SimilarPhotoStatus> cachedSimilarPhotoStatus(AppStore store) async =>
@@ -1314,16 +1308,15 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets(
-    'tutorial bundles only a single still image for all practice steps',
-    (tester) async {
-      final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
-      final resources = manifest.listAssets().where(
-        (path) => path.startsWith('assets/tutorial'),
-      );
-      expect(resources, ['assets/tutorial/travel.webp']);
-    },
-  );
+  testWidgets('release assets contain only the shared tutorial image', (
+    tester,
+  ) async {
+    final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
+    final resources = manifest.listAssets().where(
+      (path) => path.startsWith('assets/'),
+    );
+    expect(resources, ['assets/tutorial/travel.webp']);
+  });
 
   final practice = find.byKey(const Key('tutorial-practice'));
   final continueLesson = find.byKey(const Key('onboarding-next'));

@@ -924,6 +924,38 @@ class _LivePhotoBadge extends StatelessWidget {
   );
 }
 
+List<Widget> _gridMediaLayers(
+  MediaRepository media,
+  MediaRecord item, {
+  required bool selecting,
+  required bool isSelected,
+}) => [
+  MediaThumb(media, item.id),
+  if (item.live)
+    Positioned(
+      key: ValueKey('live-photo-marker-${item.id}'),
+      left: 6,
+      top: 6,
+      child: const _LivePhotoBadge(),
+    ),
+  if (item.type == 2)
+    Positioned(right: 7, bottom: 7, child: _VideoDurationBadge(item.duration)),
+  if (selecting) ...[
+    Positioned(right: 6, top: 6, child: _SelectionMarker(selected: isSelected)),
+    if (isSelected)
+      Positioned.fill(
+        child: IgnorePointer(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(4),
+              border: Border.all(color: _systemBlue, width: 3),
+            ),
+          ),
+        ),
+      ),
+  ],
+];
+
 class _SelectionMarker extends StatelessWidget {
   const _SelectionMarker({required this.selected});
 
@@ -1668,6 +1700,30 @@ class PermissionScreen extends StatelessWidget {
   );
 }
 
+OnboardingScreen _tutorialTips(BuildContext context, CleanerState app) =>
+    OnboardingScreen(
+      startInTips: true,
+      downAction: app.downAction,
+      onSaveDownAction: app.setDownAction,
+      onDone: () async {
+        if (context.mounted) Navigator.pop(context);
+      },
+    );
+
+List<Widget> _albumCaption(BuildContext context, SystemAlbumSummary album) => [
+  const SizedBox(height: 8),
+  Text(
+    album.path.name.trim().isEmpty ? '未命名相册' : album.path.name,
+    maxLines: 1,
+    overflow: TextOverflow.ellipsis,
+    style: const TextStyle(fontWeight: FontWeight.w700),
+  ),
+  Text(
+    '${album.count} 项',
+    style: TextStyle(color: _muted(context), fontSize: 12),
+  ),
+];
+
 class HomeScreen extends StatefulWidget {
   const HomeScreen(this.app, {super.key});
   final CleanerState app;
@@ -1878,16 +1934,7 @@ class _HomeScreenState extends State<HomeScreen> {
         foregroundColor: _night(context) ? _accent(context) : _systemBlue,
         diameter: 40,
         iconSize: 21,
-        onPressed: () => _open(
-          OnboardingScreen(
-            startInTips: true,
-            downAction: app.downAction,
-            onSaveDownAction: app.setDownAction,
-            onDone: () async {
-              if (mounted) Navigator.pop(context);
-            },
-          ),
-        ),
+        onPressed: () => _open(_tutorialTips(context, app)),
       ),
     ],
   );
@@ -2388,17 +2435,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 : MediaThumb(app.media, album.coverId!),
           ),
         ),
-        const SizedBox(height: 8),
-        Text(
-          album.path.name.trim().isEmpty ? '未命名相册' : album.path.name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontWeight: FontWeight.w700),
-        ),
-        Text(
-          '${album.count} 项',
-          style: TextStyle(color: _muted(context), fontSize: 12),
-        ),
+        ..._albumCaption(context, album),
       ],
     ),
   );
@@ -2774,16 +2811,7 @@ class _HomeScreenState extends State<HomeScreen> {
               leading: const Icon(Icons.help_outline),
               title: const Text('使用教程'),
               trailing: const Icon(Icons.chevron_right),
-              onTap: () => _open(
-                OnboardingScreen(
-                  startInTips: true,
-                  downAction: app.downAction,
-                  onSaveDownAction: app.setDownAction,
-                  onDone: () async {
-                    Navigator.pop(context);
-                  },
-                ),
-              ),
+              onTap: () => _open(_tutorialTips(context, app)),
             ),
             const Divider(height: 1, indent: 56),
             ListTile(
@@ -2968,6 +2996,34 @@ class _PhotoDay {
   }
 }
 
+// Both selection grids scroll at the same rate near the viewport edges.
+bool _scrollSelectionAtEdge(
+  ScrollController controller,
+  RenderBox box,
+  Offset position,
+) {
+  final local = box.globalToLocal(position);
+  const edge = 72.0;
+  double delta = 0;
+  if (local.dy < edge) {
+    delta = -((edge - local.dy) / edge * 14).clamp(3, 14).toDouble();
+  } else if (local.dy > box.size.height - edge) {
+    delta = ((local.dy - (box.size.height - edge)) / edge * 14)
+        .clamp(3, 14)
+        .toDouble();
+  }
+  if (delta == 0) return false;
+  final next = (controller.offset + delta)
+      .clamp(
+        controller.position.minScrollExtent,
+        controller.position.maxScrollExtent,
+      )
+      .toDouble();
+  if (next == controller.offset) return false;
+  controller.jumpTo(next);
+  return true;
+}
+
 class _DragSelectableGrid extends StatefulWidget {
   const _DragSelectableGrid({
     required this.gridKey,
@@ -3109,26 +3165,9 @@ class _DragSelectableGridState extends State<_DragSelectableGrid> {
           !widget.controller.hasClients) {
         return;
       }
-      final local = box.globalToLocal(position);
-      const edge = 72.0;
-      double delta = 0;
-      if (local.dy < edge) {
-        delta = -((edge - local.dy) / edge * 14).clamp(3, 14).toDouble();
-      } else if (local.dy > box.size.height - edge) {
-        delta = ((local.dy - (box.size.height - edge)) / edge * 14)
-            .clamp(3, 14)
-            .toDouble();
+      if (_scrollSelectionAtEdge(widget.controller, box, position)) {
+        _applySelection(position);
       }
-      if (delta == 0) return;
-      final next = (widget.controller.offset + delta)
-          .clamp(
-            widget.controller.position.minScrollExtent,
-            widget.controller.position.maxScrollExtent,
-          )
-          .toDouble();
-      if (next == widget.controller.offset) return;
-      widget.controller.jumpTo(next);
-      _applySelection(position);
     });
   }
 
@@ -3532,43 +3571,12 @@ class _SystemAlbumScreenState extends State<SystemAlbumScreen> {
                       : () => _review(index),
                   child: Stack(
                     fit: StackFit.expand,
-                    children: [
-                      MediaThumb(widget.app.media, item.id),
-                      if (item.live)
-                        Positioned(
-                          key: ValueKey('live-photo-marker-${item.id}'),
-                          left: 6,
-                          top: 6,
-                          child: const _LivePhotoBadge(),
-                        ),
-                      if (item.type == 2)
-                        Positioned(
-                          right: 7,
-                          bottom: 7,
-                          child: _VideoDurationBadge(item.duration),
-                        ),
-                      if (selecting) ...[
-                        Positioned(
-                          right: 6,
-                          top: 6,
-                          child: _SelectionMarker(selected: isSelected),
-                        ),
-                        if (isSelected)
-                          Positioned.fill(
-                            child: IgnorePointer(
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  border: Border.all(
-                                    color: _systemBlue,
-                                    width: 3,
-                                  ),
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ],
+                    children: _gridMediaLayers(
+                      widget.app.media,
+                      item,
+                      selecting: selecting,
+                      isSelected: isSelected,
+                    ),
                   ),
                 ),
               );
@@ -5130,38 +5138,12 @@ class _ScopeScreenState extends State<ScopeScreen> {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            MediaThumb(widget.app.media, item.id),
-            if (item.live)
-              Positioned(
-                key: ValueKey('live-photo-marker-${item.id}'),
-                left: 6,
-                top: 6,
-                child: const _LivePhotoBadge(),
-              ),
-            if (item.type == 2)
-              Positioned(
-                right: 7,
-                bottom: 7,
-                child: _VideoDurationBadge(item.duration),
-              ),
-            if (selecting || pendingOnly) ...[
-              Positioned(
-                right: 6,
-                top: 6,
-                child: _SelectionMarker(selected: isSelected),
-              ),
-              if (isSelected)
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(4),
-                        border: Border.all(color: _systemBlue, width: 3),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
+            ..._gridMediaLayers(
+              widget.app.media,
+              item,
+              selecting: selecting || pendingOnly,
+              isSelected: isSelected,
+            ),
             if (!pendingOnly &&
                 focusedIndex == index &&
                 widget.scope.key.startsWith('month:') &&
@@ -5742,17 +5724,7 @@ class _LibraryAlbumsViewState extends State<_LibraryAlbumsView> {
                           : MediaThumb(widget.app.media, album.coverId!),
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    album.path.name.trim().isEmpty ? '未命名相册' : album.path.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  Text(
-                    '${album.count} 项',
-                    style: TextStyle(color: _muted(context), fontSize: 12),
-                  ),
+                  ..._albumCaption(context, album),
                 ],
               ),
             );
@@ -6365,25 +6337,29 @@ class _ReviewScreenState extends State<ReviewScreen>
         .length;
   }
 
+  void _setCurrentMedia(MediaRecord? item, Uint8List? preview, bool favorite) {
+    current = item;
+    currentPreview = preview;
+    currentFavorite = favorite;
+    incoming = null;
+    incomingPreview = null;
+    previousItem = null;
+    previousPreview = null;
+    nextItem = null;
+    nextPreview = null;
+    actionScale = 1;
+    dragOffset = Offset.zero;
+    dragAxis = null;
+    panOffset = Offset.zero;
+  }
+
   Future<void> _load() async {
     final (item, preview) = await _loadAt(index);
     final favorite = item != null && await widget.app.store.isFavorite(item.id);
     if (!mounted) return;
     setState(() {
-      current = item;
-      currentPreview = preview;
-      currentFavorite = favorite;
-      incoming = null;
-      incomingPreview = null;
-      previousItem = null;
-      previousPreview = null;
-      nextItem = null;
-      nextPreview = null;
+      _setCurrentMedia(item, preview, favorite);
       zoom = 1;
-      actionScale = 1;
-      dragOffset = Offset.zero;
-      dragAxis = null;
-      panOffset = Offset.zero;
     });
     if (!widget.pendingOnly && item != null) {
       await widget.app.store.saveAnchor(widget.scope, item);
@@ -6472,20 +6448,8 @@ class _ReviewScreenState extends State<ReviewScreen>
       browseDirection = target > index ? 1 : -1;
       setState(() {
         index = target;
-        current = loadedItem;
-        currentPreview = loadedPreview;
-        currentFavorite = loadedFavorite;
-        incoming = null;
-        incomingPreview = null;
-        previousItem = null;
-        previousPreview = null;
-        nextItem = null;
-        nextPreview = null;
-        dragOffset = Offset.zero;
+        _setCurrentMedia(loadedItem, loadedPreview, loadedFavorite);
         zoom = 1;
-        actionScale = 1;
-        dragAxis = null;
-        panOffset = Offset.zero;
       });
       if (!widget.pendingOnly) {
         await widget.app.store.saveAnchor(widget.scope, loadedItem);
@@ -6668,20 +6632,8 @@ class _ReviewScreenState extends State<ReviewScreen>
       index = next;
       if (mounted) {
         setState(() {
-          current = loadedItem;
-          currentPreview = loadedPreview;
-          currentFavorite = loadedFavorite;
-          incoming = null;
-          incomingPreview = null;
-          previousItem = null;
-          previousPreview = null;
-          nextItem = null;
-          nextPreview = null;
-          dragOffset = Offset.zero;
+          _setCurrentMedia(loadedItem, loadedPreview, loadedFavorite);
           zoom = 1;
-          actionScale = 1;
-          dragAxis = null;
-          panOffset = Offset.zero;
         });
       }
       if (!widget.pendingOnly) {
@@ -6811,20 +6763,8 @@ class _ReviewScreenState extends State<ReviewScreen>
       await animation;
       if (mounted) {
         setState(() {
-          current = loadedItem;
-          currentPreview = loadedPreview;
-          currentFavorite = loadedFavorite;
-          incoming = null;
-          incomingPreview = null;
-          previousItem = null;
-          previousPreview = null;
-          nextItem = null;
-          nextPreview = null;
-          dragOffset = Offset.zero;
+          _setCurrentMedia(loadedItem, loadedPreview, loadedFavorite);
           zoom = 1;
-          actionScale = 1;
-          dragAxis = null;
-          panOffset = Offset.zero;
         });
       }
       if (loadedItem != null && !widget.pendingOnly) {
@@ -7040,19 +6980,7 @@ class _ReviewScreenState extends State<ReviewScreen>
       final favorite = await widget.app.store.isFavorite(entry.item.id);
       if (!mounted) return;
       setState(() {
-        current = entry.item;
-        currentPreview = entry.preview;
-        currentFavorite = favorite;
-        incoming = null;
-        incomingPreview = null;
-        previousItem = null;
-        previousPreview = null;
-        nextItem = null;
-        nextPreview = null;
-        dragOffset = Offset.zero;
-        panOffset = Offset.zero;
-        dragAxis = null;
-        actionScale = 1;
+        _setCurrentMedia(entry.item, entry.preview, favorite);
         _clearUndoPull();
       });
       await widget.app.store.saveAnchor(widget.scope, entry.item);
@@ -8393,26 +8321,9 @@ class _QueueScreenState extends State<QueueScreen> {
             !queueScroll.hasClients) {
           return;
         }
-        final local = box.globalToLocal(position);
-        const edge = 72.0;
-        double delta = 0;
-        if (local.dy < edge) {
-          delta = -((edge - local.dy) / edge * 14).clamp(3, 14).toDouble();
-        } else if (local.dy > box.size.height - edge) {
-          delta = ((local.dy - (box.size.height - edge)) / edge * 14)
-              .clamp(3, 14)
-              .toDouble();
+        if (_scrollSelectionAtEdge(queueScroll, box, position)) {
+          _applySelectionAt(position);
         }
-        if (delta == 0) return;
-        final next = (queueScroll.offset + delta)
-            .clamp(
-              queueScroll.position.minScrollExtent,
-              queueScroll.position.maxScrollExtent,
-            )
-            .toDouble();
-        if (next == queueScroll.offset) return;
-        queueScroll.jumpTo(next);
-        _applySelectionAt(position);
       },
     );
   }
@@ -9685,14 +9596,7 @@ class SettingsScreen extends StatelessWidget {
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
-                      builder: (context) => OnboardingScreen(
-                        startInTips: true,
-                        downAction: app.downAction,
-                        onSaveDownAction: app.setDownAction,
-                        onDone: () async {
-                          Navigator.pop(context);
-                        },
-                      ),
+                      builder: (context) => _tutorialTips(context, app),
                     ),
                   ),
                 ),

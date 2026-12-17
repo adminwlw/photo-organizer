@@ -231,80 +231,98 @@ void main() {
     expect(done.hasGroups, true);
     expect(done.cover, isEmpty);
     await store.removeFromQueue(ids[1]);
-    expect(await media.cachedSimilarPhotoCount(store), 2);
+    expect((await media.cachedSimilarPhotoStatus(store)).photoCount, 2);
     final key = SimilarPhotoGroup(photos.sublist(1)).signature;
     await store.setSimilarIgnored(key, true);
-    expect(await media.cachedSimilarPhotoCount(store), 0);
+    expect((await media.cachedSimilarPhotoStatus(store)).photoCount, 0);
     await store.clearSimilarityAnalysis();
     await save(ids.reversed.toList());
-    expect(await media.cachedSimilarPhotoCount(store), 0);
+    expect((await media.cachedSimilarPhotoStatus(store)).photoCount, 0);
     expect(await store.ignoredSimilarGroups(), {key});
     await store.removeFromQueue(ids.first);
-    expect(await media.cachedSimilarPhotoCount(store), 3);
+    expect((await media.cachedSimilarPhotoStatus(store)).photoCount, 3);
     await save(ids.sublist(1));
     expect((await media.cachedSimilarPhotoStatus(store)).groupCount, 0);
     await store.setSimilarIgnored(key, false);
-    expect(await media.cachedSimilarPhotoCount(store), 2);
+    expect((await media.cachedSimilarPhotoStatus(store)).photoCount, 2);
     expect(await store.queue(), isEmpty);
     expect(await store.count(Scope.all), 3);
   });
 
-  test('cached similar count never hashes uncached photos', () async {
-    final store = await AppStore.open(path: inMemoryDatabasePath);
-    addTearDown(store.close);
-    const photos = [
-      MediaRecord(
-        id: 'a',
-        takenAt: 3,
-        month: '2026-10',
-        type: 1,
-        duration: 0,
-        screenshot: false,
-        selfie: false,
-        live: false,
-      ),
-      MediaRecord(
-        id: 'b',
-        takenAt: 2,
-        month: '2026-10',
-        type: 1,
-        duration: 0,
-        screenshot: false,
-        selfie: false,
-        live: false,
-      ),
-      MediaRecord(
-        id: 'uncached',
-        takenAt: 1,
-        month: '2026-10',
-        type: 1,
-        duration: 0,
-        screenshot: false,
-        selfie: false,
-        live: false,
-      ),
-    ];
-    await store.upsertMediaPage(photos, 1);
-    await store.finishScan(1);
-    await store.saveSimilarityHash(
-      photos[0],
-      '0000000000000000',
-      algorithmVersion: similarityAlgorithmVersion,
-    );
-    await store.saveSimilarityHash(
-      photos[1],
-      '0000000000000001',
-      algorithmVersion: similarityAlgorithmVersion,
-    );
-
-    expect(await MediaRepository().cachedSimilarPhotoCount(store), 2);
-    expect(
-      await store.similarityHashes(
+  test(
+    'reading cached similarity status does not scan missing photos',
+    () async {
+      final store = await AppStore.open(path: inMemoryDatabasePath);
+      addTearDown(store.close);
+      const photos = [
+        MediaRecord(
+          id: 'a',
+          takenAt: 3,
+          month: '2026-10',
+          type: 1,
+          duration: 0,
+          screenshot: false,
+          selfie: false,
+          live: false,
+        ),
+        MediaRecord(
+          id: 'b',
+          takenAt: 2,
+          month: '2026-10',
+          type: 1,
+          duration: 0,
+          screenshot: false,
+          selfie: false,
+          live: false,
+        ),
+        MediaRecord(
+          id: 'uncached',
+          takenAt: 1,
+          month: '2026-10',
+          type: 1,
+          duration: 0,
+          screenshot: false,
+          selfie: false,
+          live: false,
+        ),
+      ];
+      await store.upsertMediaPage(photos, 1);
+      await store.finishScan(1);
+      await store.saveSimilarityHash(
+        photos[0],
+        '0000000000000000',
         algorithmVersion: similarityAlgorithmVersion,
-      ),
-      hasLength(2),
-    );
-  });
+      );
+      await store.saveSimilarityHash(
+        photos[1],
+        '0000000000000001',
+        algorithmVersion: similarityAlgorithmVersion,
+      );
+
+      final media = CountingThumbnailRepository();
+      final before = await media.cachedSimilarPhotoStatus(store);
+      expect(before.hasAnalysis, isFalse);
+      expect(before.needsUpdate, isTrue);
+      final hashes = await store.similarityHashes(
+        algorithmVersion: similarityAlgorithmVersion,
+      );
+      await store.replaceSimilarityGroups(
+        groupSimilarPhotoHashes(hashes),
+        algorithmVersion: similarityAlgorithmVersion,
+        maxDistance: similarityMaxDistance,
+      );
+      final after = await media.cachedSimilarPhotoStatus(store);
+      expect(after.photoCount, 2);
+      expect(after.needsUpdate, isTrue);
+      expect(media.thumbnailRequests, 0);
+      expect(
+        await store.similarityHashes(
+          algorithmVersion: similarityAlgorithmVersion,
+        ),
+        hasLength(2),
+      );
+    },
+  );
 
   test('similarity hashes expire when media metadata changes', () async {
     final store = await AppStore.open(path: inMemoryDatabasePath);

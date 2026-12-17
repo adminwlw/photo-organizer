@@ -13,7 +13,11 @@ void main() {
   });
 
   test('photo hashes use Hamming distance and form representative groups', () {
-    expect(photoHashDistance('0000000000000000', '0000000000000003'), 2);
+    const pair = {'a': '0000000000000000', 'b': '0000000000000003'};
+    expect(groupSimilarPhotoHashes(pair, maxDistance: 1), isEmpty);
+    expect(groupSimilarPhotoHashes(pair, maxDistance: 2), [
+      ['a', 'b'],
+    ]);
     expect(
       groupSimilarPhotoHashes({
         'a': '0000000000000000',
