@@ -13,6 +13,7 @@ import 'media_repository.dart';
 import 'store.dart';
 part 'sky.dart';
 part 'organizer.dart';
+part 'tutorial.dart';
 
 const _systemBlue = Color(0xFF007AFF);
 const _systemRed = Color(0xFFFF3B30);
@@ -207,7 +208,9 @@ EdgeInsets _immersiveMediaPadding(BuildContext context) {
 }
 
 class _SystemTopGradient extends StatelessWidget {
-  const _SystemTopGradient({super.key});
+  const _SystemTopGradient({super.key, this.overMedia = false});
+
+  final bool overMedia;
 
   @override
   Widget build(BuildContext context) => AnnotatedRegion<SystemUiOverlayStyle>(
@@ -230,7 +233,10 @@ class _SystemTopGradient extends StatelessWidget {
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
                     colors: _night(context)
-                        ? [const Color(0xe5101723), const Color(0x00101723)]
+                        ? [
+                            const Color(0xf0101723),
+                            Color(overMedia ? 0xd4101723 : 0x00101723),
+                          ]
                         : [const Color(0x99FFFFFF), const Color(0x00FFFFFF)],
                     stops: [0, 1],
                   ),
@@ -322,7 +328,9 @@ class _GlassIconButton extends StatelessWidget {
       color: _night(context) && foregroundColor == _appleGlassForeground
           ? Colors.white
           : foregroundColor,
-      disabledColor: const Color(0x663C3C43),
+      disabledColor: _night(context)
+          ? const Color(0xff899bb3)
+          : const Color(0x663C3C43),
       constraints: BoxConstraints.tightFor(width: diameter, height: diameter),
       padding: EdgeInsets.zero,
       icon: Icon(icon, size: iconSize),
@@ -356,9 +364,13 @@ class _GlassActionButton extends StatelessWidget {
             ? null
             : foregroundColor == _systemRed
             ? Colors.white
-            : _skyBlue,
+            : _night(context)
+            ? _accent(context)
+            : const Color(0xff0a57cc),
         backgroundColor: foregroundColor == _systemRed
-            ? const Color(0xFFDC3D45)
+            ? const Color(0xFFC52E3C)
+            : _night(context)
+            ? const Color(0xff1d385a)
             : const Color(0xFFE5EFFF),
         disabledForegroundColor: _muted(context),
         disabledBackgroundColor: _night(context)
@@ -601,7 +613,11 @@ class _SelectedNavIcon extends StatelessWidget {
     height: 38,
     decoration: const BoxDecoration(shape: BoxShape.circle),
     alignment: Alignment.center,
-    child: Icon(icon, color: _systemBlue, size: 23),
+    child: Icon(
+      icon,
+      color: _night(context) ? _accent(context) : _systemBlue,
+      size: 23,
+    ),
   );
 }
 
@@ -631,12 +647,15 @@ class _UnifiedAppBar extends StatelessWidget implements PreferredSizeWidget {
       statusBarColor: Colors.transparent,
       systemStatusBarContrastEnforced: false,
     ),
-    titleTextStyle: const TextStyle(
-      color: _appleGlassForeground,
+    titleTextStyle: TextStyle(
+      color: _night(context) ? _ink(context) : _appleGlassForeground,
       fontSize: 17,
       fontWeight: FontWeight.w600,
     ),
-    flexibleSpace: const _SystemTopGradient(key: Key('media-header-gradient')),
+    flexibleSpace: const _SystemTopGradient(
+      key: Key('media-header-gradient'),
+      overMedia: true,
+    ),
     leadingWidth: 58,
     leading: Navigator.canPop(context)
         ? Padding(
@@ -675,8 +694,8 @@ class _UnifiedAppBar extends StatelessWidget implements PreferredSizeWidget {
             subtitle,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: _secondaryLabel,
+            style: TextStyle(
+              color: _muted(context),
               fontSize: 12,
               fontWeight: FontWeight.w400,
             ),
@@ -704,8 +723,12 @@ class _HeaderSelectButton extends StatelessWidget {
           key: const Key('media-select-button'),
           onPressed: onPressed,
           style: TextButton.styleFrom(
-            foregroundColor: _appleGlassForeground,
-            disabledForegroundColor: const Color(0x663C3C43),
+            foregroundColor: _night(context)
+                ? _ink(context)
+                : _appleGlassForeground,
+            disabledForegroundColor: _night(context)
+                ? const Color(0xff899bb3)
+                : const Color(0x663C3C43),
             backgroundColor: Colors.transparent,
             minimumSize: const Size(62, 44),
             padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -818,9 +841,13 @@ class _BatchQueueBar extends StatelessWidget {
           child: Container(
             height: 66,
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-            decoration: const BoxDecoration(
-              color: Color(0xE6F9F9F9),
-              border: Border(top: BorderSide(color: _separator, width: 0.5)),
+            decoration: BoxDecoration(
+              color: _night(context)
+                  ? const Color(0xf0101723)
+                  : const Color(0xE6F9F9F9),
+              border: const Border(
+                top: BorderSide(color: _separator, width: 0.5),
+              ),
             ),
             child: SizedBox(
               width: double.infinity,
@@ -828,8 +855,12 @@ class _BatchQueueBar extends StatelessWidget {
                 key: const Key('batch-queue-button'),
                 onPressed: busy || selectedCount == 0 ? null : onQueue,
                 style: FilledButton.styleFrom(
-                  backgroundColor: _systemBlue,
-                  disabledBackgroundColor: const Color(0x33787880),
+                  backgroundColor: _skyBlue,
+                  foregroundColor: Colors.white,
+                  disabledForegroundColor: _muted(context),
+                  disabledBackgroundColor: _night(context)
+                      ? const Color(0xff263346)
+                      : const Color(0xffe6edf7),
                 ),
                 icon: const Icon(Icons.delete_sweep_outlined),
                 label: Text(busy ? '正在加入…' : '加入待删除 $selectedCount 项'),
@@ -1087,10 +1118,10 @@ class CleanerState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> finishOnboarding() async {
+  Future<void> finishOnboarding({bool requestAccess = true}) async {
     await store.setSetting('onboarded', '1');
     onboarded = true;
-    permissionState = await media.requestPermission();
+    if (requestAccess) permissionState = await media.requestPermission();
     notifyListeners();
     if (permissionState!.hasAccess) await refresh();
   }
@@ -1356,868 +1387,13 @@ class _CleanerAppState extends State<CleanerApp> with WidgetsBindingObserver {
             return OnboardingScreen(
               downAction: app.downAction,
               onDone: app.finishOnboarding,
+              onDefer: () => app.finishOnboarding(requestAccess: false),
             );
           }
           if (!app.permissionState!.hasAccess) return PermissionScreen(app);
           return HomeScreen(app);
         },
       ),
-    ),
-  );
-}
-
-class OnboardingScreen extends StatefulWidget {
-  const OnboardingScreen({
-    required this.downAction,
-    required this.onDone,
-    super.key,
-  });
-  final DownSwipeAction downAction;
-  final Future<void> Function() onDone;
-
-  @override
-  State<OnboardingScreen> createState() => _OnboardingScreenState();
-}
-
-class _OnboardingScreenState extends State<OnboardingScreen>
-    with SingleTickerProviderStateMixin {
-  static const pageTitles = ['浏览照片', '加入待删除', '撤回上一步', '批量删除', '授权开始使用'];
-  static const pageDescriptions = [
-    '左右轻扫查看上一张或下一张，双击或双指可放大细节。',
-    '上滑只会加入待删除队列，不会立即删除；仍可在队列中改为保留。',
-    '下滑默认撤回上一项操作，误删、误标记后可立即找回。',
-    '进入待删除队列，勾选照片后批量删除；未选中的照片继续保留。',
-    '首次使用请选择最上方的完整访问选项，才能整理整个图库。照片只在本机处理。',
-  ];
-  final PageController pager = PageController();
-  late final AnimationController motionController;
-  Timer? playbackTimer;
-  int page = 0;
-  bool busy = false;
-  bool reduceMotion = false;
-
-  @override
-  void initState() {
-    super.initState();
-    motionController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1400),
-    );
-    _schedulePlayback();
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    reduceMotion = MediaQuery.of(context).disableAnimations;
-    _playMotion();
-  }
-
-  void _playMotion() {
-    motionController.stop();
-    if (reduceMotion) {
-      motionController.value = 1;
-    } else {
-      motionController.repeat(count: 2);
-    }
-  }
-
-  void _schedulePlayback() {
-    playbackTimer?.cancel();
-    if (page == pageTitles.length - 1) return;
-    playbackTimer = Timer(const Duration(milliseconds: 3400), () {
-      if (!mounted || !pager.hasClients || busy) return;
-      pager.nextPage(
-        duration: const Duration(milliseconds: 360),
-        curve: Curves.easeOutCubic,
-      );
-    });
-  }
-
-  String _pageLabel(int index) => switch (index) {
-    0 => '左右轻扫分页浏览，双击或双指放大照片',
-    1 => '上滑将照片加入待删除队列，之后仍可改为保留',
-    2 => '下滑默认撤回上一项操作，当前设置为${widget.downAction.label}',
-    3 => '进入待删除队列，选择照片后批量删除',
-    _ => '授权开始使用，建议选择完整照片访问权限，照片只在本机处理',
-  };
-
-  Widget _photoCard({
-    Key? key,
-    String asset = 'assets/tutorial-portrait.jpg',
-    Alignment alignment = Alignment.center,
-    double width = 142,
-    double height = 170,
-  }) => Container(
-    key: key,
-    width: width,
-    height: height,
-    padding: const EdgeInsets.all(5),
-    decoration: BoxDecoration(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(24),
-      boxShadow: const [
-        BoxShadow(
-          color: Color(0x1F000000),
-          blurRadius: 22,
-          offset: Offset(0, 10),
-        ),
-      ],
-    ),
-    child: ClipRRect(
-      borderRadius: BorderRadius.circular(19),
-      child: Image.asset(
-        asset,
-        fit: BoxFit.cover,
-        alignment: alignment,
-        cacheWidth: 480,
-        excludeFromSemantics: true,
-      ),
-    ),
-  );
-
-  Widget _motionPill({
-    required String label,
-    required IconData icon,
-    required Color color,
-    double opacity = 1,
-  }) => Opacity(
-    opacity: opacity,
-    child: Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-      decoration: BoxDecoration(
-        color: const Color(0xEFFFFFFF),
-        borderRadius: BorderRadius.circular(99),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x14000000),
-            blurRadius: 14,
-            offset: Offset(0, 5),
-          ),
-        ],
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, color: color, size: 18),
-          const SizedBox(width: 7),
-          Text(
-            label,
-            style: TextStyle(
-              color: color,
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
-
-  Widget _permissionChoice(
-    String label, {
-    Key? key,
-    bool destructive = false,
-    bool highlighted = false,
-  }) => Container(
-    key: key,
-    width: double.infinity,
-    margin: const EdgeInsets.only(top: 4),
-    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-    decoration: BoxDecoration(
-      color: highlighted ? const Color(0x1F007AFF) : Colors.transparent,
-      borderRadius: BorderRadius.circular(9),
-    ),
-    child: Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        if (highlighted) ...[
-          const Icon(Icons.check_circle_rounded, color: _systemBlue, size: 14),
-          const SizedBox(width: 5),
-        ],
-        Text(
-          label,
-          style: TextStyle(
-            color: destructive ? _systemRed : _systemBlue,
-            fontSize: 12,
-            height: 1.1,
-            fontWeight: highlighted ? FontWeight.w700 : FontWeight.w600,
-          ),
-        ),
-      ],
-    ),
-  );
-
-  Widget _tutorialThumb(
-    String asset, {
-    Key? key,
-    double width = 58,
-    double height = 52,
-    bool selected = false,
-  }) => Container(
-    key: key,
-    width: width,
-    height: height,
-    padding: EdgeInsets.all(selected ? 2 : 0),
-    decoration: BoxDecoration(
-      color: selected ? _systemBlue : Colors.transparent,
-      borderRadius: BorderRadius.circular(11),
-    ),
-    child: ClipRRect(
-      borderRadius: BorderRadius.circular(selected ? 9 : 11),
-      child: Image.asset(asset, fit: BoxFit.cover, cacheWidth: 240),
-    ),
-  );
-
-  Widget _queueThumb(String asset, {required bool selected}) => Expanded(
-    child: AspectRatio(
-      aspectRatio: 1,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(10),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Image.asset(asset, fit: BoxFit.cover, cacheWidth: 240),
-            if (selected)
-              const Positioned(
-                right: 5,
-                top: 5,
-                child: Icon(
-                  Icons.check_circle_rounded,
-                  color: _systemBlue,
-                  size: 18,
-                  shadows: [Shadow(color: Colors.white, blurRadius: 4)],
-                ),
-              ),
-          ],
-        ),
-      ),
-    ),
-  );
-
-  Widget _motionScene(int index) => AnimatedBuilder(
-    animation: motionController,
-    builder: (context, _) {
-      final phase = motionController.value;
-      double segment(double start, double end) =>
-          ((phase - start) / (end - start)).clamp(0.0, 1.0);
-      final browseProgress = phase < 0.5
-          ? Curves.easeInOutCubic.transform(segment(0.08, 0.38))
-          : 1 - Curves.easeInOutCubic.transform(segment(0.62, 0.92));
-      final actionProgress = Curves.easeOutCubic.transform(segment(0.12, 0.68));
-      final confirmationProgress = Curves.easeOut.transform(
-        segment(0.58, 0.76),
-      );
-      final pulse = 1 - (2 * phase - 1).abs();
-      final isIOS = Theme.of(context).platform == TargetPlatform.iOS;
-      return Container(
-        key: ValueKey('onboarding-motion-scene-${index + 1}'),
-        width: double.infinity,
-        height: 258,
-        constraints: const BoxConstraints(maxWidth: 320),
-        decoration: BoxDecoration(
-          color: const Color(0xFFF7F7FA),
-          borderRadius: BorderRadius.circular(32),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            if (index == 0) ...[
-              Positioned(
-                left: 36,
-                right: 36,
-                top: 14,
-                height: 148,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(20),
-                  child: DecoratedBox(
-                    decoration: const BoxDecoration(color: Color(0xFF111111)),
-                    child: LayoutBuilder(
-                      builder: (context, constraints) => Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          Transform.translate(
-                            key: const ValueKey('onboarding-motion-target-1'),
-                            offset: Offset(
-                              -constraints.maxWidth * browseProgress,
-                              0,
-                            ),
-                            child: Image.asset(
-                              'assets/tutorial-portrait.jpg',
-                              key: const ValueKey(
-                                'onboarding-browse-photo-top',
-                              ),
-                              fit: BoxFit.cover,
-                              cacheWidth: 560,
-                            ),
-                          ),
-                          Transform.translate(
-                            key: const ValueKey(
-                              'onboarding-browse-incoming-photo',
-                            ),
-                            offset: Offset(
-                              constraints.maxWidth * (1 - browseProgress),
-                              0,
-                            ),
-                            child: Image.asset(
-                              'assets/tutorial-landscape.jpg',
-                              fit: BoxFit.cover,
-                              cacheWidth: 560,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              Positioned(
-                top: 170,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _tutorialThumb(
-                      'assets/tutorial-portrait.jpg',
-                      key: const ValueKey('onboarding-browse-photo-left'),
-                      width: 46,
-                      height: 34,
-                      selected: browseProgress < 0.5,
-                    ),
-                    const SizedBox(width: 5),
-                    _tutorialThumb(
-                      'assets/tutorial-landscape.jpg',
-                      width: 46,
-                      height: 34,
-                      selected: browseProgress >= 0.5,
-                    ),
-                    const SizedBox(width: 5),
-                    _tutorialThumb(
-                      'assets/tutorial-still-life.jpg',
-                      key: const ValueKey('onboarding-browse-photo-right'),
-                      width: 46,
-                      height: 34,
-                    ),
-                  ],
-                ),
-              ),
-            ],
-            if (index == 1) ...[
-              Transform.scale(
-                scale: 0.98 + 0.02 * actionProgress,
-                child: Opacity(
-                  opacity: actionProgress,
-                  child: _photoCard(
-                    key: const ValueKey('onboarding-delete-next-photo'),
-                    asset: 'assets/tutorial-portrait.jpg',
-                  ),
-                ),
-              ),
-              Positioned(
-                top: 16,
-                right: 18,
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    Transform.scale(
-                      key: const ValueKey('onboarding-delete-target'),
-                      scale: 0.9 + 0.16 * pulse,
-                      child: Container(
-                        width: 54,
-                        height: 54,
-                        decoration: const BoxDecoration(
-                          color: Color(0xFFFFE9E7),
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(
-                          Icons.delete_outline_rounded,
-                          color: _systemRed,
-                          size: 28,
-                        ),
-                      ),
-                    ),
-                    if (confirmationProgress > 0)
-                      Positioned(
-                        right: -2,
-                        top: -2,
-                        child: Opacity(
-                          opacity: confirmationProgress,
-                          child: Container(
-                            width: 21,
-                            height: 21,
-                            alignment: Alignment.center,
-                            decoration: const BoxDecoration(
-                              color: _systemRed,
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Text(
-                              '1',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              Transform.translate(
-                key: const ValueKey('onboarding-motion-target-2'),
-                offset: Offset(105 * actionProgress, 28 - 88 * actionProgress),
-                child: Transform.scale(
-                  scale: 1 - 0.82 * actionProgress,
-                  child: Opacity(
-                    opacity: 1 - actionProgress,
-                    child: _photoCard(asset: 'assets/tutorial-landscape.jpg'),
-                  ),
-                ),
-              ),
-              Positioned(
-                top: 78,
-                right: 16,
-                child: _motionPill(
-                  label: '已加入待删除队列',
-                  icon: Icons.check_circle_rounded,
-                  color: _systemRed,
-                  opacity: confirmationProgress,
-                ),
-              ),
-            ],
-            if (index == 2) ...[
-              Transform.scale(
-                key: const ValueKey('onboarding-undo-restored-photo'),
-                scale: 0.94 + 0.06 * actionProgress,
-                child: Opacity(
-                  opacity: actionProgress,
-                  child: _photoCard(asset: 'assets/tutorial-landscape.jpg'),
-                ),
-              ),
-              Transform.translate(
-                key: const ValueKey('onboarding-motion-target-3'),
-                offset: Offset(0, 24 + 154 * actionProgress),
-                child: Transform.scale(
-                  scale: 1 - 0.12 * actionProgress,
-                  child: Opacity(
-                    opacity: 1 - actionProgress,
-                    child: _photoCard(asset: 'assets/tutorial-still-life.jpg'),
-                  ),
-                ),
-              ),
-              Positioned(
-                top: 16,
-                right: 18,
-                child: Transform.scale(
-                  key: const ValueKey('onboarding-undo-target'),
-                  scale: 0.9 + 0.16 * pulse,
-                  child: Container(
-                    width: 54,
-                    height: 54,
-                    decoration: const BoxDecoration(
-                      color: Color(0xFFE8F2FF),
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(
-                      Icons.undo_rounded,
-                      color: _systemBlue,
-                      size: 28,
-                    ),
-                  ),
-                ),
-              ),
-              Positioned(
-                top: 78,
-                right: 16,
-                child: _motionPill(
-                  label: '已撤回上一步',
-                  icon: Icons.check_circle_rounded,
-                  color: _systemBlue,
-                  opacity: confirmationProgress,
-                ),
-              ),
-            ],
-            if (index == 3) ...[
-              Positioned(
-                left: 20,
-                right: 20,
-                top: 12,
-                bottom: 48,
-                child: Container(
-                  key: const ValueKey('onboarding-motion-target-4'),
-                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(20),
-                    boxShadow: const [
-                      BoxShadow(color: Color(0x14000000), blurRadius: 16),
-                    ],
-                  ),
-                  child: Column(
-                    children: [
-                      const Row(
-                        children: [
-                          Text(
-                            '待删除队列',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          Spacer(),
-                          Text(
-                            '全选',
-                            style: TextStyle(
-                              color: _systemBlue,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        key: const ValueKey('onboarding-queue-grid'),
-                        children: [
-                          _queueThumb(
-                            'assets/tutorial-portrait.jpg',
-                            selected: actionProgress > 0.3,
-                          ),
-                          const SizedBox(width: 5),
-                          _queueThumb(
-                            'assets/tutorial-landscape.jpg',
-                            selected: actionProgress > 0.45,
-                          ),
-                          const SizedBox(width: 5),
-                          _queueThumb(
-                            'assets/tutorial-still-life.jpg',
-                            selected: actionProgress > 0.6,
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 9),
-                      Transform.scale(
-                        scale: 0.96 + 0.04 * confirmationProgress,
-                        child: Container(
-                          key: const ValueKey('onboarding-batch-delete'),
-                          width: double.infinity,
-                          height: 32,
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: Color.lerp(
-                              const Color(0xFFFFE9E7),
-                              _systemRed,
-                              confirmationProgress,
-                            ),
-                            borderRadius: BorderRadius.circular(11),
-                          ),
-                          child: Text(
-                            '删除 3 项',
-                            style: TextStyle(
-                              color: Color.lerp(
-                                _systemRed,
-                                Colors.white,
-                                confirmationProgress,
-                              ),
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-            if (index == 4)
-              Positioned.fill(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(22, 12, 22, 12),
-                  child: Column(
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          _tutorialThumb(
-                            'assets/tutorial-portrait.jpg',
-                            key: const ValueKey(
-                              'onboarding-permission-photo-1',
-                            ),
-                          ),
-                          const SizedBox(width: 7),
-                          _tutorialThumb(
-                            'assets/tutorial-landscape.jpg',
-                            key: const ValueKey(
-                              'onboarding-permission-photo-2',
-                            ),
-                          ),
-                          const SizedBox(width: 7),
-                          _tutorialThumb(
-                            'assets/tutorial-still-life.jpg',
-                            key: const ValueKey(
-                              'onboarding-permission-photo-3',
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Transform.scale(
-                        key: const ValueKey('onboarding-motion-target-5'),
-                        scale: 0.97 + 0.03 * pulse,
-                        child: Container(
-                          width: 242,
-                          padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
-                          decoration: BoxDecoration(
-                            color: const Color(0xF7FFFFFF),
-                            borderRadius: BorderRadius.circular(18),
-                            boxShadow: const [
-                              BoxShadow(
-                                color: Color(0x1A000000),
-                                blurRadius: 16,
-                                offset: Offset(0, 7),
-                              ),
-                            ],
-                          ),
-                          child: Column(
-                            children: [
-                              Text(
-                                isIOS ? '允许“留影有序”访问你的照片吗？' : '允许留影有序访问照片和视频吗？',
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  color: _primaryLabel,
-                                  fontSize: 13,
-                                  height: 1.2,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              const SizedBox(height: 3),
-                              const Text(
-                                '照片只在本机整理',
-                                style: TextStyle(
-                                  color: _secondaryLabel,
-                                  fontSize: 10,
-                                ),
-                              ),
-                              _permissionChoice(
-                                isIOS ? '允许完全访问' : '允许全部',
-                                key: const ValueKey(
-                                  'onboarding-permission-allow-all',
-                                ),
-                                highlighted: true,
-                              ),
-                              _permissionChoice(isIOS ? '选择照片…' : '选择照片和视频'),
-                              _permissionChoice('不允许', destructive: true),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            if (index < 4)
-              Positioned(
-                bottom: 8,
-                child: _motionPill(
-                  label: switch (index) {
-                    0 => '左右轻扫 · 双击放大',
-                    1 => '上滑加入队列',
-                    2 => '下滑撤回上一步',
-                    _ => '进入队列 · 选择 · 批量删除',
-                  },
-                  icon: switch (index) {
-                    0 => Icons.swipe_rounded,
-                    1 => Icons.delete_outline_rounded,
-                    2 => Icons.undo_rounded,
-                    _ => Icons.delete_sweep_outlined,
-                  },
-                  color: index == 1 || index == 3 ? _systemRed : _systemBlue,
-                  opacity: index == 0
-                      ? 0.72 + 0.28 * pulse
-                      : 0.4 + 0.6 * actionProgress,
-                ),
-              ),
-          ],
-        ),
-      );
-    },
-  );
-
-  Widget _tutorialPage(int index) => Semantics(
-    label: _pageLabel(index),
-    container: true,
-    excludeSemantics: true,
-    child: Padding(
-      key: ValueKey('onboarding-page-${index + 1}'),
-      padding: const EdgeInsets.fromLTRB(24, 20, 24, 12),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          _motionScene(index),
-          const SizedBox(height: 28),
-          Text(
-            pageTitles[index],
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: _primaryLabel,
-              fontSize: 28,
-              height: 1.1,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -0.7,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Text(
-            pageDescriptions[index],
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: _secondaryLabel,
-              fontSize: 17,
-              height: 1.42,
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
-
-  @override
-  void dispose() {
-    playbackTimer?.cancel();
-    motionController.dispose();
-    pager.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: _systemBackground,
-    extendBodyBehindAppBar: Navigator.canPop(context),
-    appBar: Navigator.canPop(context)
-        ? const _UnifiedAppBar(title: '使用教程')
-        : null,
-    body: Stack(
-      fit: StackFit.expand,
-      children: [
-        if (!Navigator.canPop(context))
-          const Positioned(
-            left: 0,
-            right: 0,
-            top: 0,
-            height: 84,
-            child: _SystemTopGradient(key: Key('page-top-gradient')),
-          ),
-        SafeArea(
-          child: Padding(
-            padding: EdgeInsets.only(top: Navigator.canPop(context) ? 60 : 0),
-            child: Column(
-              children: [
-                Padding(
-                  key: const Key('onboarding-progress'),
-                  padding: const EdgeInsets.fromLTRB(20, 10, 20, 2),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Row(
-                        children: List.generate(
-                          pageTitles.length,
-                          (index) => AnimatedContainer(
-                            duration: const Duration(milliseconds: 180),
-                            width: 8,
-                            height: 8,
-                            margin: const EdgeInsets.only(right: 7),
-                            decoration: BoxDecoration(
-                              color: index == page
-                                  ? _systemBlue
-                                  : const Color(0x33787880),
-                              borderRadius: BorderRadius.circular(99),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        '${page + 1} / ${pageTitles.length}',
-                        key: const Key('onboarding-page-indicator'),
-                        style: const TextStyle(
-                          color: Color(0xFF667085),
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: PageView.builder(
-                    key: const Key('onboarding-pager'),
-                    controller: pager,
-                    itemCount: pageTitles.length,
-                    onPageChanged: (value) {
-                      setState(() => page = value);
-                      _playMotion();
-                      _schedulePlayback();
-                    },
-                    itemBuilder: (context, index) => _tutorialPage(index),
-                  ),
-                ),
-                Padding(
-                  key: const Key('onboarding-navigation'),
-                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 18),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      if (page > 0)
-                        FilledButton.tonal(
-                          key: const Key('onboarding-previous'),
-                          style: FilledButton.styleFrom(
-                            minimumSize: const Size(108, 48),
-                            backgroundColor: const Color(0x14007AFF),
-                            foregroundColor: _systemBlue,
-                          ),
-                          onPressed: () => pager.previousPage(
-                            duration: const Duration(milliseconds: 300),
-                            curve: Curves.easeOutCubic,
-                          ),
-                          child: const Text('返回'),
-                        ),
-                      if (page > 0) const SizedBox(width: 12),
-                      FilledButton(
-                        key: const Key('onboarding-next'),
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size(108, 48),
-                        ),
-                        onPressed: busy
-                            ? null
-                            : () async {
-                                if (page < pageTitles.length - 1) {
-                                  pager.nextPage(
-                                    duration: const Duration(milliseconds: 300),
-                                    curve: Curves.easeOutCubic,
-                                  );
-                                } else {
-                                  playbackTimer?.cancel();
-                                  setState(() => busy = true);
-                                  try {
-                                    await widget.onDone();
-                                  } finally {
-                                    if (mounted) setState(() => busy = false);
-                                  }
-                                }
-                              },
-                        child: Text(
-                          page == pageTitles.length - 1 ? '继续授权' : '继续',
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
     ),
   );
 }
@@ -2231,9 +1407,9 @@ class PermissionScreen extends StatelessWidget {
     extendBodyBehindAppBar: true,
     appBar: const _UnifiedAppBar(title: '照片访问权限'),
     body: SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(28, 60, 28, 28),
-        child: Center(
+      child: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(28, 60, 28, 28),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -2251,21 +1427,21 @@ class PermissionScreen extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 28),
-              const Text(
+              Text(
                 '允许访问照片',
                 style: TextStyle(
-                  color: _primaryLabel,
+                  color: _ink(context),
                   fontSize: 28,
                   fontWeight: FontWeight.w700,
                   letterSpacing: -0.5,
                 ),
               ),
               const SizedBox(height: 10),
-              const Text(
+              Text(
                 '需要照片访问权限才能整理相册。你也可以只选择部分照片。',
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  color: _secondaryLabel,
+                  color: _muted(context),
                   fontSize: 17,
                   height: 1.4,
                 ),
@@ -2310,6 +1486,7 @@ class _HomeScreenState extends State<HomeScreen> {
   late Future<int> allCount;
   late Future<List<MediaRecord>> similarCover;
   late Future<List<Map<String, Object?>>> homeQueue;
+  Future<int>? homePending;
   late int observedScanRevision;
   MediaStorageSummary? storage;
   bool storageLoading = false;
@@ -2335,6 +1512,9 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void didUpdateWidget(HomeScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if ((homePending != null) != (app.downAction == DownSwipeAction.pending)) {
+      _reloadPending();
+    }
     if (observedScanRevision == app.scanRevision) return;
     observedScanRevision = app.scanRevision;
     app.invalidateStorageSummary();
@@ -2377,6 +1557,13 @@ class _HomeScreenState extends State<HomeScreen> {
     similarCover = _firstSimilar(app, similarPhotoStatus);
     homeReview = _resumeFor(app);
     homeQueue = app.store.queue();
+    _reloadPending();
+  }
+
+  void _reloadPending() {
+    homePending = app.downAction == DownSwipeAction.pending
+        ? app.store.count(Scope.all, pendingOnly: true)
+        : null;
   }
 
   Future<void> _open(Widget screen) async {
@@ -2454,10 +1641,7 @@ class _HomeScreenState extends State<HomeScreen> {
         if (subtitle != null)
           Padding(
             padding: const EdgeInsets.only(top: 4),
-            child: Text(
-              subtitle,
-              style: const TextStyle(color: _secondaryLabel),
-            ),
+            child: Text(subtitle, style: TextStyle(color: _muted(context))),
           ),
       ],
     ),
@@ -2484,11 +1668,12 @@ class _HomeScreenState extends State<HomeScreen> {
         buttonKey: const Key('home-tutorial'),
         tooltip: '使用教程',
         icon: Icons.help_outline_rounded,
-        foregroundColor: _systemBlue,
+        foregroundColor: _night(context) ? _accent(context) : _systemBlue,
         diameter: 40,
         iconSize: 21,
         onPressed: () => _open(
           OnboardingScreen(
+            startInTips: true,
             downAction: app.downAction,
             onDone: () async {
               if (mounted) Navigator.pop(context);
@@ -2559,7 +1744,7 @@ class _HomeScreenState extends State<HomeScreen> {
   );
 
   Widget _pendingQueueCard() => FutureBuilder<int>(
-    future: app.store.count(Scope.all, pendingOnly: true),
+    future: homePending,
     builder: (context, count) => Card(
       margin: EdgeInsets.zero,
       child: ListTile(
@@ -2588,6 +1773,7 @@ class _HomeScreenState extends State<HomeScreen> {
     app: app,
     resume: homeReview,
     queue: homeQueue,
+    pending: homePending,
     onOpen: _open,
   );
 
@@ -2958,11 +2144,11 @@ class _HomeScreenState extends State<HomeScreen> {
             const SizedBox(height: 10),
             _categoryGrid(),
             if (Platform.isAndroid)
-              const Padding(
-                padding: EdgeInsets.only(top: 18),
+              Padding(
+                padding: const EdgeInsets.only(top: 18),
                 child: Text(
                   '自拍及动态照片可在“全部照片与视频”中查看。',
-                  style: TextStyle(color: _secondaryLabel, fontSize: 12),
+                  style: TextStyle(color: _muted(context), fontSize: 12),
                 ),
               ),
           ],
@@ -3001,7 +2187,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         Text(
           '${album.count} 项',
-          style: const TextStyle(color: _secondaryLabel, fontSize: 12),
+          style: TextStyle(color: _muted(context), fontSize: 12),
         ),
       ],
     ),
@@ -3299,7 +2485,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 padding: const EdgeInsets.only(top: 10),
                 child: Text(
                   '$unknown 项暂时无法取得大小，以上为当前授权范围的估算值。',
-                  style: const TextStyle(color: _secondaryLabel, fontSize: 12),
+                  style: TextStyle(color: _muted(context), fontSize: 12),
                 ),
               ),
           ],
@@ -3380,6 +2566,7 @@ class _HomeScreenState extends State<HomeScreen> {
               trailing: const Icon(Icons.chevron_right),
               onTap: () => _open(
                 OnboardingScreen(
+                  startInTips: true,
                   downAction: app.downAction,
                   onDone: () async {
                     Navigator.pop(context);
@@ -3397,12 +2584,12 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
       ),
-      const Padding(
-        padding: EdgeInsets.only(top: 20),
+      Padding(
+        padding: const EdgeInsets.only(top: 20),
         child: Text(
           '照片仅在本机读取',
           textAlign: TextAlign.center,
-          style: TextStyle(color: _secondaryLabel, fontSize: 12),
+          style: TextStyle(color: _muted(context), fontSize: 12),
         ),
       ),
     ],
@@ -4300,9 +3487,9 @@ class _SimilarPhotosScreenState extends State<SimilarPhotosScreen> {
         const SizedBox(height: 14),
         Text(total == 0 ? '正在读取照片' : '正在分析 $processed / $total 张'),
         const SizedBox(height: 8),
-        const Text(
+        Text(
           '仅在本机分析缩略图，不会上传照片',
-          style: TextStyle(color: _secondaryLabel, fontSize: 12),
+          style: TextStyle(color: _muted(context), fontSize: 12),
         ),
         const SizedBox(height: 12),
         OutlinedButton(
@@ -4358,7 +3545,7 @@ class _SimilarPhotosScreenState extends State<SimilarPhotosScreen> {
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
               child: Text(
                 '最近分析 ${_formatSimilarityGeneratedAt(generatedAt!)}',
-                style: const TextStyle(color: _secondaryLabel, fontSize: 12),
+                style: TextStyle(color: _muted(context), fontSize: 12),
               ),
             ),
           ),
@@ -4376,10 +3563,7 @@ class _SimilarPhotosScreenState extends State<SimilarPhotosScreen> {
                       total == 0
                           ? '正在检查新增或修改的照片'
                           : '正在更新 $processed / $total 张',
-                      style: const TextStyle(
-                        color: _secondaryLabel,
-                        fontSize: 12,
-                      ),
+                      style: TextStyle(color: _muted(context), fontSize: 12),
                     ),
                   ),
                   TextButton(
@@ -5016,9 +4200,10 @@ class _ScopeScreenState extends State<ScopeScreen> {
   }
 
   Future<void> _open(int? index) async {
-    final source = index == null
+    // Keep pending review on the live query, including after queue changes.
+    final source = index == null || pendingOnly
         ? null
-        : await widget.app.store.list(widget.scope, pendingOnly: pendingOnly);
+        : await widget.app.store.list(widget.scope);
     if (!mounted) return;
     final focusId = await Navigator.push<String>(
       context,
@@ -5383,9 +4568,11 @@ class _ScopeScreenState extends State<ScopeScreen> {
                         tooltip: '展开图库与相册',
                         onPressed: () =>
                             setState(() => libraryMenuExpanded = true),
-                        icon: const Icon(
+                        icon: Icon(
                           Icons.photo_library_outlined,
-                          color: _systemBlue,
+                          color: _night(context)
+                              ? _accent(context)
+                              : _systemBlue,
                         ),
                       ),
                     ),
@@ -5406,7 +4593,6 @@ class _ScopeScreenState extends State<ScopeScreen> {
                                   _LibraryTimeMode.all => '全部',
                                 },
                                 selected: libraryTimeMode == mode,
-                                selectedColor: Colors.white,
                                 onTap: () =>
                                     setState(() => libraryTimeMode = mode),
                               ),
@@ -5426,7 +4612,11 @@ class _ScopeScreenState extends State<ScopeScreen> {
     extendBody: true,
     extendBodyBehindAppBar: true,
     appBar: _UnifiedAppBar(
-      title: showingAlbums ? '相册' : _scopeName(widget.scope),
+      title: showingAlbums
+          ? '相册'
+          : pendingOnly
+          ? '待定'
+          : _scopeName(widget.scope),
       subtitle: showingAlbums
           ? '按相册浏览'
           : selecting
@@ -5470,7 +4660,9 @@ class _ScopeScreenState extends State<ScopeScreen> {
                   _refresh();
                 },
                 style: TextButton.styleFrom(
-                  foregroundColor: _appleGlassForeground,
+                  foregroundColor: _night(context)
+                      ? _accent(context)
+                      : _appleGlassForeground,
                 ),
                 icon: Icon(
                   pendingOnly
@@ -5570,20 +4762,20 @@ class _LibraryControlItem extends StatelessWidget {
     required this.label,
     required this.selected,
     required this.onTap,
-    this.selectedColor = Colors.white,
   });
 
   final IconData? icon;
   final String label;
   final bool selected;
   final VoidCallback onTap;
-  final Color selectedColor;
 
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.all(4),
     child: Material(
-      color: selected ? selectedColor : Colors.transparent,
+      color: selected
+          ? (_night(context) ? _skyBlue : Colors.white)
+          : Colors.transparent,
       borderRadius: BorderRadius.circular(12),
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
@@ -5595,14 +4787,18 @@ class _LibraryControlItem extends StatelessWidget {
               Icon(
                 icon,
                 size: 21,
-                color: selected ? _systemBlue : _secondaryLabel,
+                color: selected
+                    ? (_night(context) ? Colors.white : _systemBlue)
+                    : _muted(context),
               ),
               const SizedBox(width: 6),
             ],
             Text(
               label,
               style: TextStyle(
-                color: selected ? _ink(context) : _muted(context),
+                color: selected
+                    ? (_night(context) ? Colors.white : _ink(context))
+                    : _muted(context),
                 fontSize: 15,
                 fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
               ),
@@ -5773,10 +4969,7 @@ class _LibraryAlbumsViewState extends State<_LibraryAlbumsView> {
                   ),
                   Text(
                     '${album.count} 项',
-                    style: const TextStyle(
-                      color: _secondaryLabel,
-                      fontSize: 12,
-                    ),
+                    style: TextStyle(color: _muted(context), fontSize: 12),
                   ),
                 ],
               ),
@@ -5880,9 +5073,15 @@ class _MediaThumbState extends State<MediaThumb> {
       future: bytes,
       builder: (context, snapshot) => snapshot.data == null
           ? ColoredBox(
-              color: widget.placeholderColor,
+              color:
+                  _night(context) &&
+                      widget.placeholderColor == const Color(0xFFE7ECEB)
+                  ? const Color(0xff263346)
+                  : widget.placeholderColor,
               child: widget.showPlaceholderIcon
-                  ? const Center(child: Icon(Icons.image_outlined))
+                  ? Center(
+                      child: Icon(Icons.image_outlined, color: _muted(context)),
+                    )
                   : null,
             )
           : Image.memory(
@@ -7238,7 +6437,7 @@ class _ReviewScreenState extends State<ReviewScreen>
           width: 88,
           child: Text(
             label,
-            style: const TextStyle(color: _secondaryLabel, fontSize: 15),
+            style: TextStyle(color: _muted(context), fontSize: 15),
           ),
         ),
         Expanded(
@@ -8765,7 +7964,9 @@ class _QueueScreenState extends State<QueueScreen> {
                             );
                           }
                         }),
-                  style: TextButton.styleFrom(foregroundColor: _skyBlue),
+                  style: TextButton.styleFrom(
+                    foregroundColor: _accent(context),
+                  ),
                   child: Text(
                     rows.isNotEmpty && selected.length == rows.length
                         ? '取消全选'
@@ -9372,7 +8573,7 @@ class _QueuePreviewScreenState extends State<QueuePreviewScreen>
 
   @override
   Widget build(BuildContext context) => AnnotatedRegion<SystemUiOverlayStyle>(
-    value: SystemUiOverlayStyle.dark.copyWith(
+    value: SystemUiOverlayStyle.light.copyWith(
       statusBarColor: Colors.transparent,
       systemNavigationBarColor: Colors.black,
     ),
@@ -9524,9 +8725,9 @@ class SettingsScreen extends StatelessWidget {
                     style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
                   ),
                   const SizedBox(height: 6),
-                  const Text(
+                  Text(
                     '修改后只影响之后的操作，已有标记会保留。',
-                    style: TextStyle(color: _secondaryLabel),
+                    style: TextStyle(color: _muted(context)),
                   ),
                   const SizedBox(height: 8),
                   for (final action in [
@@ -9555,10 +8756,10 @@ class SettingsScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 26),
-          const Text(
+          Text(
             '权限与帮助',
             style: TextStyle(
-              color: _secondaryLabel,
+              color: _muted(context),
               fontSize: 13,
               fontWeight: FontWeight.w600,
             ),
@@ -9586,6 +8787,7 @@ class SettingsScreen extends StatelessWidget {
                     context,
                     MaterialPageRoute(
                       builder: (context) => OnboardingScreen(
+                        startInTips: true,
                         downAction: app.downAction,
                         onDone: () async {
                           Navigator.pop(context);
@@ -9618,10 +8820,10 @@ class SettingsScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 26),
-          const Text(
+          Text(
             '本地数据',
             style: TextStyle(
-              color: _secondaryLabel,
+              color: _muted(context),
               fontSize: 13,
               fontWeight: FontWeight.w600,
             ),

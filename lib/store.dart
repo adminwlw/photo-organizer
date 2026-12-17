@@ -514,12 +514,15 @@ class AppStore {
     required bool unreviewedOnly,
   }) {
     if (pendingOnly) {
+      // The global queue combines marks from albums, months and categories.
+      // Filtering media_cache by ID also deduplicates photos marked in multiple scopes.
+      final global = scope.key == Scope.all.key;
       return (
-        '''AND EXISTS (SELECT 1 FROM scope_decision d
-          WHERE d.scope_key = ? AND d.media_id = m.id)
+        '''AND m.id IN (SELECT media_id FROM scope_decision
+          ${global ? '' : 'WHERE scope_key = ?'})
         AND NOT EXISTS (SELECT 1 FROM delete_queue q WHERE q.media_id = m.id)
         AND NOT EXISTS (SELECT 1 FROM media_review r WHERE r.media_id = m.id)''',
-        [scope.key],
+        global ? const [] : [scope.key],
       );
     }
     if (unreviewedOnly) {

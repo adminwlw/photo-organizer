@@ -102,6 +102,57 @@ void main() {
     },
   );
 
+  test(
+    'global pending is a unique union of local queues and stays reversible',
+    () async {
+      final store = await AppStore.open(path: inMemoryDatabasePath);
+      addTearDown(store.close);
+      MediaRecord record(String id, int time) => MediaRecord(
+        id: id,
+        takenAt: time,
+        month: '2026-10',
+        type: 1,
+        duration: 0,
+        screenshot: true,
+        selfie: false,
+        live: false,
+      );
+      final a = record('a', 1000), b = record('b', 2000), c = record('c', 3000);
+      await store.upsertMediaPage([a, b, c], 1);
+      await store.finishScan(1);
+      final month = Scope.month('2026-10');
+      const album = Scope('album:example', '相册');
+      await store.act(Scope.screenshots, a, ReviewAction.pending);
+      await store.act(month, a, ReviewAction.pending);
+      await store.act(album, b, ReviewAction.pending);
+      await store.act(Scope.all, c, ReviewAction.pending);
+      Future<List<String>> ids(Scope scope) async => (await store.list(
+        scope,
+        pendingOnly: true,
+      )).map((item) => item.id).toList();
+      expect(await ids(Scope.all), ['c', 'b', 'a']);
+      expect(await ids(month), ['a']);
+      expect(await ids(Scope.screenshots), ['a']);
+      expect(await store.positionOf(Scope.all, 'b', pendingOnly: true), 1);
+      expect((await store.at(Scope.all, 1, pendingOnly: true))?.id, 'b');
+      await store.setSetting('down_swipe_action', 'undo');
+      await store.setSetting('down_swipe_action', 'pending');
+      expect(await store.count(Scope.all, pendingOnly: true), 3);
+      final change = await store.act(Scope.all, a, ReviewAction.delete);
+      expect(await ids(month), isEmpty);
+      expect(await ids(Scope.all), ['c', 'b']);
+      await store.undo(change!);
+      expect(await ids(Scope.all), ['c', 'b', 'a']);
+      expect(await ids(month), ['a']);
+      await store.act(Scope.all, b, ReviewAction.keep);
+      await store.act(Scope.all, a, ReviewAction.restore);
+      expect(await ids(Scope.all), ['c']);
+      expect(await ids(month), isEmpty);
+      expect(await ids(Scope.screenshots), isEmpty);
+      expect(await store.queue(), isEmpty);
+    },
+  );
+
   test('cached similar count never hashes uncached photos', () async {
     final store = await AppStore.open(path: inMemoryDatabasePath);
     addTearDown(store.close);

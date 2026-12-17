@@ -1160,283 +1160,210 @@ void main() {
     expect(media.albumRequests, 1);
   });
 
-  testWidgets('the first-run tutorial ends with a permission explanation', (
-    tester,
-  ) async {
-    var completed = 0;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: OnboardingScreen(
-          downAction: DownSwipeAction.undo,
-          onDone: () async => completed++,
-        ),
-      ),
-    );
-    await tester.pump();
-
-    expect(find.text('1 / 5'), findsOneWidget);
-    expect(find.byKey(const ValueKey('onboarding-page-1')), findsOneWidget);
-    expect(
-      find.byKey(const ValueKey('onboarding-motion-scene-1')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey('onboarding-browse-photo-top')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey('onboarding-browse-photo-left')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey('onboarding-browse-photo-right')),
-      findsOneWidget,
-    );
-    expect(find.text('左右轻扫 · 双击放大'), findsOneWidget);
-    final tutorialAssets = tester
-        .widgetList<Image>(
-          find.descendant(
-            of: find.byKey(const ValueKey('onboarding-motion-scene-1')),
-            matching: find.byType(Image),
-          ),
-        )
-        .map((image) {
-          final provider = image.image;
-          final asset = provider is ResizeImage
-              ? provider.imageProvider as AssetImage
-              : provider as AssetImage;
-          return asset.assetName;
-        })
-        .toSet();
-    expect(
-      tutorialAssets,
-      containsAll(const [
-        'assets/tutorial-portrait.jpg',
-        'assets/tutorial-landscape.jpg',
-        'assets/tutorial-still-life.jpg',
-      ]),
-    );
-    expect(
-      tester.getTopLeft(find.byKey(const Key('onboarding-progress'))).dy,
-      lessThan(
-        tester
-            .getTopLeft(find.byKey(const ValueKey('onboarding-motion-scene-1')))
-            .dy,
-      ),
-    );
-    final startX = tester
-        .widget<Transform>(
-          find.byKey(const ValueKey('onboarding-motion-target-1')),
-        )
-        .transform
-        .getTranslation()
-        .x;
-    await tester.pump(const Duration(milliseconds: 500));
-    final firstCycleX = tester
-        .widget<Transform>(
-          find.byKey(const ValueKey('onboarding-motion-target-1')),
-        )
-        .transform
-        .getTranslation()
-        .x;
-    expect(firstCycleX, lessThan(startX));
-    await tester.pump(const Duration(milliseconds: 900));
-    final secondStartX = tester
-        .widget<Transform>(
-          find.byKey(const ValueKey('onboarding-motion-target-1')),
-        )
-        .transform
-        .getTranslation()
-        .x;
-    expect(secondStartX, closeTo(startX, 0.01));
-    await tester.pump(const Duration(milliseconds: 500));
-    final secondCycleX = tester
-        .widget<Transform>(
-          find.byKey(const ValueKey('onboarding-motion-target-1')),
-        )
-        .transform
-        .getTranslation()
-        .x;
-    expect(secondCycleX, closeTo(firstCycleX, 0.01));
-    final topStyle = tester
-        .widgetList<AnnotatedRegion<SystemUiOverlayStyle>>(
-          find.descendant(
-            of: find.byKey(const Key('page-top-gradient')),
-            matching: find.byType(AnnotatedRegion<SystemUiOverlayStyle>),
-          ),
-        )
-        .single
-        .value;
-    expect(topStyle.statusBarIconBrightness, Brightness.dark);
-    final topGradient =
-        tester
-                .widgetList<DecoratedBox>(
-                  find.descendant(
-                    of: find.byKey(const Key('page-top-gradient')),
-                    matching: find.byType(DecoratedBox),
-                  ),
-                )
-                .single
-                .decoration
-            as BoxDecoration;
-    final gradient = topGradient.gradient! as LinearGradient;
-    expect(gradient.colors, const [Color(0x99FFFFFF), Color(0x00FFFFFF)]);
-    expect(gradient.stops, const [0, 1]);
-    expect(
-      tester
-          .widget<FractionallySizedBox>(
-            find.descendant(
-              of: find.byKey(const Key('page-top-gradient')),
-              matching: find.byType(FractionallySizedBox),
-            ),
-          )
-          .heightFactor,
-      1,
-    );
-    expect(
-      find.descendant(
-        of: find.byKey(const Key('page-top-gradient')),
-        matching: find.byType(BackdropFilter),
-      ),
-      findsOneWidget,
-    );
-
-    await tester.pump(const Duration(milliseconds: 1500));
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('2 / 5'), findsOneWidget);
-    expect(
-      find.byKey(const ValueKey('onboarding-motion-scene-2')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey('onboarding-delete-target')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey('onboarding-delete-next-photo')),
-      findsOneWidget,
-    );
-    expect(find.text('已加入待删除队列'), findsOneWidget);
-    expect(find.text('返回'), findsOneWidget);
-
-    await tester.tap(find.byKey(const Key('onboarding-next')));
+  Future<void> tapStep(WidgetTester tester, Finder f) async {
+    await tester.ensureVisible(f);
+    await tester.tap(f);
     await tester.pumpAndSettle();
-    expect(find.text('3 / 5'), findsOneWidget);
-    expect(
-      find.byKey(const ValueKey('onboarding-motion-scene-3')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey('onboarding-undo-target')),
-      findsOneWidget,
-    );
-    expect(find.bySemanticsLabel('下滑默认撤回上一项操作，当前设置为撤回'), findsOneWidget);
-    expect(
-      find.byKey(const ValueKey('onboarding-undo-restored-photo')),
-      findsOneWidget,
-    );
-    expect(find.text('已撤回上一步'), findsOneWidget);
-    expect(completed, 0);
+  }
 
-    await tester.tap(find.byKey(const Key('onboarding-next')));
-    await tester.pumpAndSettle();
-    expect(find.text('4 / 5'), findsOneWidget);
-    expect(
-      find.byKey(const ValueKey('onboarding-motion-scene-4')),
-      findsOneWidget,
-    );
-    expect(find.text('批量删除'), findsOneWidget);
-    expect(find.byKey(const ValueKey('onboarding-queue-grid')), findsOneWidget);
-    expect(
-      find.byKey(const ValueKey('onboarding-batch-delete')),
-      findsOneWidget,
-    );
-    expect(completed, 0);
-
-    await tester.tap(find.byKey(const Key('onboarding-next')));
-    await tester.pumpAndSettle();
-    expect(find.text('5 / 5'), findsOneWidget);
-    expect(
-      find.byKey(const ValueKey('onboarding-motion-scene-5')),
-      findsOneWidget,
-    );
-    expect(find.text('授权开始使用'), findsOneWidget);
-    expect(find.text('继续授权'), findsOneWidget);
-    expect(find.text('允许全部'), findsOneWidget);
-    final highlightedChoice = tester.widget<Container>(
-      find.byKey(const ValueKey('onboarding-permission-allow-all')),
-    );
-    expect(
-      (highlightedChoice.decoration! as BoxDecoration).color,
-      const Color(0x1F007AFF),
-    );
-    expect(
-      find.byKey(const ValueKey('onboarding-permission-photo-1')),
-      findsOneWidget,
-    );
-
-    await tester.tap(find.byKey(const Key('onboarding-next')));
-    await tester.pump();
-    expect(completed, 1);
-  });
-
-  testWidgets('the tutorial shows its final state when motion is reduced', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: MediaQuery(
-          data: const MediaQueryData(disableAnimations: true),
-          child: OnboardingScreen(
+  testWidgets(
+    'tutorial waits for gestures, models undo and only requests access at the end',
+    (tester) async {
+      var completed = 0;
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: OnboardingScreen(
             downAction: DownSwipeAction.undo,
-            onDone: () async {},
+            onDone: () async => completed++,
           ),
         ),
-      ),
-    );
-    await tester.pump();
-
-    final translation = tester
-        .widget<Transform>(
-          find.byKey(const ValueKey('onboarding-motion-target-1')),
-        )
-        .transform
-        .getTranslation();
-    expect(translation.x, 0);
-  });
-
-  testWidgets('the iOS tutorial previews the real photo access choices', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: ThemeData(platform: TargetPlatform.iOS),
-        home: OnboardingScreen(
-          downAction: DownSwipeAction.undo,
-          onDone: () async {},
-        ),
-      ),
-    );
-    await tester.pump();
-
-    for (var index = 0; index < 4; index++) {
-      await tester.tap(find.byKey(const Key('onboarding-next')));
+      );
+      final next = find.byKey(const Key('onboarding-next'));
+      final drag = find.byKey(const Key('tutorial-practice'));
+      await tester.pump(const Duration(seconds: 6));
+      expect(find.text('开始练习'), findsOneWidget);
+      await tapStep(tester, next);
+      await tester.pump(const Duration(seconds: 6));
+      expect(find.text('看演示'), findsOneWidget);
+      await tester.drag(drag, const Offset(-110, 0));
       await tester.pumpAndSettle();
-    }
+      expect(find.textContaining('已切换照片'), findsOneWidget);
+      await tester.tap(drag);
+      await tester.pump(const Duration(milliseconds: 90));
+      await tester.tap(drag);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('回到原图'), findsOneWidget);
+      await tapStep(tester, next);
+      await tester.drag(drag, const Offset(0, -95));
+      await tester.pumpAndSettle();
+      expect(find.text('1'), findsOneWidget);
+      await tapStep(tester, next);
+      await tester.drag(drag, const Offset(0, 110));
+      await tester.pumpAndSettle();
+      expect(find.text('0'), findsOneWidget);
+      await tapStep(tester, next);
+      await tapStep(tester, find.text('模拟删除 2 项'));
+      await tapStep(tester, find.text('取消'));
+      await tapStep(tester, find.text('模拟删除 2 项'));
+      await tapStep(tester, find.text('确认演示'));
+      expect(find.textContaining('还剩 7 项'), findsOneWidget);
+      await tapStep(tester, find.text('重置示例'));
+      await tapStep(tester, find.text('改为保留'));
+      expect(find.textContaining('已改为保留'), findsOneWidget);
+      await tapStep(tester, next);
+      expect(completed, 0);
+      expect(find.text('继续授权'), findsOneWidget);
+      await tapStep(tester, next);
+      expect(completed, 1);
+    },
+  );
 
-    expect(find.text('允许“留影有序”访问你的照片吗？'), findsOneWidget);
-    expect(find.text('允许完全访问'), findsOneWidget);
-    expect(find.text('选择照片…'), findsOneWidget);
-    expect(find.text('不允许'), findsOneWidget);
-    expect(
-      find.byKey(const ValueKey('onboarding-permission-allow-all')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey('onboarding-permission-photo-3')),
-      findsOneWidget,
-    );
-  });
+  testWidgets(
+    'tips can replay with reduced motion and pending without asking for access',
+    (tester) async {
+      var finished = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData.dark(),
+          home: MediaQuery(
+            data: const MediaQueryData(disableAnimations: true),
+            child: OnboardingScreen(
+              startInTips: true,
+              downAction: DownSwipeAction.pending,
+              onDone: () async => finished++,
+            ),
+          ),
+        ),
+      );
+      expect(find.text('使用技巧'), findsOneWidget);
+      await tapStep(tester, find.text('相似照片怎么选'));
+      await tapStep(tester, find.text('选择其余 1 张'));
+      await tapStep(tester, find.text('保留这张').last);
+      expect(find.text('模拟加入待删除'), findsNothing);
+      expect(find.textContaining('已锁定第 2 张'), findsOneWidget);
+      await tapStep(tester, find.text('返回使用技巧'));
+      await tapStep(tester, find.text('从上次的位置继续'));
+      await tapStep(tester, find.text('试试继续整理'));
+      expect(find.text('已定位到第 36 项'), findsOneWidget);
+      await tapStep(tester, find.text('返回使用技巧'));
+      await tapStep(tester, find.textContaining('开始练习'));
+      for (int i = 0; i < 2; i++) {
+        await tapStep(tester, find.text('看演示'));
+        await tapStep(tester, find.byKey(const Key('onboarding-next')));
+      }
+      await tapStep(tester, find.text('看演示'));
+      expect(find.textContaining('已加入待定'), findsOneWidget);
+      await tapStep(tester, find.text('完成'));
+      expect(find.text('使用技巧'), findsOneWidget);
+      expect(finished, 0);
+    },
+  );
+
+  testWidgets(
+    'iOS onboarding can defer access without making a permission request',
+    (tester) async {
+      var requested = 0, deferred = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(platform: TargetPlatform.iOS),
+          home: OnboardingScreen(
+            downAction: DownSwipeAction.none,
+            onDone: () async => requested++,
+            onDefer: () async => deferred++,
+          ),
+        ),
+      );
+      await tapStep(tester, find.text('跳过'));
+      expect(find.textContaining('部分照片'), findsOneWidget);
+      await tapStep(tester, find.text('暂不授权'));
+      expect(requested, 0);
+      expect(deferred, 1);
+    },
+  );
+
+  testWidgets(
+    'home splits shortcuts only in pending mode and opens the global queue',
+    (tester) async {
+      final app = CleanerState(ScopeAppStore(database), FakeMediaRepository());
+      await tester.binding.setSurfaceSize(const Size(320, 680));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      Future<void> paint() async {
+        await tester.pumpWidget(
+          MaterialApp(theme: ThemeData.dark(), home: HomeScreen(app)),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      final left = find.byKey(const Key('home-pending-shortcut')),
+          right = find.byKey(const Key('home-queue-shortcut'));
+      await paint();
+      final height = tester.getSize(right).height;
+      expect(left, findsNothing);
+      app.downAction = DownSwipeAction.pending;
+      await paint();
+      expect(tester.getSize(left), tester.getSize(right));
+      expect(tester.getSize(left).height, height);
+      expect(tester.getTopLeft(left).dx, lessThan(tester.getTopLeft(right).dx));
+      expect(find.text('待定 2 项', findRichText: true), findsOneWidget);
+      await tester.tap(left);
+      await tester.pumpAndSettle();
+      expect(find.text('返回全部'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('media-header-back')));
+      await tester.pumpAndSettle();
+      app.downAction = DownSwipeAction.undo;
+      await paint();
+      expect(left, findsNothing);
+      await tapStep(tester, find.byKey(const Key('home-tutorial')));
+      expect(find.text('使用技巧'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'dark gallery text and selected time tabs have contrasting colors',
+    (tester) async {
+      final app = CleanerState(
+        LongScopeAppStore(database, initialAnchor: 'photo-0'),
+        AlbumsMediaRepository(),
+      )..downAction = DownSwipeAction.pending;
+      await tester.pumpWidget(
+        MaterialApp(theme: ThemeData.dark(), home: ScopeScreen(app, Scope.all)),
+      );
+      await tester.pumpAndSettle();
+      Color foreground(String key) => tester
+          .widget<TextButton>(find.byKey(Key(key)))
+          .style!
+          .foregroundColor!
+          .resolve({})!;
+      expect(foreground('media-select-button'), const Color(0xffedf3ff));
+      expect(foreground('pending-filter-entry'), const Color(0xff85beff));
+      expect(
+        tester.widget<Text>(find.textContaining('个项目')).style!.color,
+        const Color(0xffadbdd4),
+      );
+      await tester.drag(
+        find.byKey(const Key('scope-media-grid')),
+        const Offset(0, -240),
+      );
+      await tester.pumpAndSettle();
+      final all = find.byKey(const ValueKey('library-mode-all'));
+      final bg = tester
+          .widgetList<Material>(
+            find.descendant(of: all, matching: find.byType(Material)),
+          )
+          .first
+          .color!;
+      final fg = tester
+          .widget<Text>(find.descendant(of: all, matching: find.text('全部')))
+          .style!
+          .color!;
+      expect(
+        (fg.computeLuminance() + .05) / (bg.computeLuminance() + .05),
+        greaterThan(4.5),
+      );
+    },
+  );
 
   testWidgets('the active video preview starts playback automatically', (
     tester,
@@ -3402,6 +3329,48 @@ void main() {
     expect(tester.widget<Scaffold>(find.byType(Scaffold)).extendBody, isTrue);
     expect(find.byKey(const Key('page-top-gradient')), findsOneWidget);
     expect(find.byKey(const Key('home-glass-nav')), findsOneWidget);
+    final topStyle = tester
+        .widgetList<AnnotatedRegion<SystemUiOverlayStyle>>(
+          find.descendant(
+            of: find.byKey(const Key('page-top-gradient')),
+            matching: find.byType(AnnotatedRegion<SystemUiOverlayStyle>),
+          ),
+        )
+        .single
+        .value;
+    expect(topStyle.statusBarIconBrightness, Brightness.dark);
+    final topGradient =
+        tester
+                .widgetList<DecoratedBox>(
+                  find.descendant(
+                    of: find.byKey(const Key('page-top-gradient')),
+                    matching: find.byType(DecoratedBox),
+                  ),
+                )
+                .single
+                .decoration
+            as BoxDecoration;
+    final gradient = topGradient.gradient! as LinearGradient;
+    expect(gradient.colors, const [Color(0x99FFFFFF), Color(0x00FFFFFF)]);
+    expect(gradient.stops, const [0, 1]);
+    expect(
+      tester
+          .widget<FractionallySizedBox>(
+            find.descendant(
+              of: find.byKey(const Key('page-top-gradient')),
+              matching: find.byType(FractionallySizedBox),
+            ),
+          )
+          .heightFactor,
+      1,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('page-top-gradient')),
+        matching: find.byType(BackdropFilter),
+      ),
+      findsOneWidget,
+    );
     expect(find.byKey(const Key('home-glass-reflection')), findsOneWidget);
     expect(find.byKey(const Key('home-selected-tab-circle')), findsOneWidget);
     expect(find.text('我的'), findsOneWidget);

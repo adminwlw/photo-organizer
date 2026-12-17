@@ -206,10 +206,12 @@ class _SkyShortcuts extends StatelessWidget {
     required this.resume,
     required this.queue,
     required this.onOpen,
+    required this.pending,
   });
   final CleanerState app;
   final Future<_ResumeData> resume;
   final Future<List<Map<String, Object?>>> queue;
+  final Future<int>? pending;
   final Future<void> Function(Widget) onOpen;
   @override
   Widget build(BuildContext context) => Column(
@@ -378,55 +380,96 @@ class _SkyShortcuts extends StatelessWidget {
         },
       ),
       const SizedBox(height: 11),
-      Material(
-        color: _card(context),
-        borderRadius: BorderRadius.circular(19),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          key: const Key('home-queue-shortcut'),
-          onTap: () => onOpen(QueueScreen(app)),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 11, 14, 11),
-            child: Row(
-              children: [
-                const _SquareIcon(Icons.inbox_outlined, Color(0xffdb711e)),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: FutureBuilder<List<Map<String, Object?>>>(
-                    future: queue,
-                    builder: (_, s) => Text.rich(
-                      TextSpan(
-                        text: '待删除',
-                        children: [
-                          if (s.hasData)
-                            TextSpan(
-                              text: ' ${s.data!.length} 项',
-                              style: TextStyle(
-                                color: _muted(context),
-                                fontSize: 14,
-                                fontWeight: FontWeight.w400,
-                              ),
-                            ),
-                        ],
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: _ink(context),
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ),
-                _skyLink('去复核'),
-              ],
+      if (app.downAction == DownSwipeAction.pending)
+        Row(
+          children: [
+            Expanded(child: _queueShortcut(context, undecided: true)),
+            const SizedBox(width: 10),
+            Expanded(child: _queueShortcut(context)),
+          ],
+        )
+      else
+        _queueShortcut(context, wide: true),
+    ],
+  );
+  Widget _queueShortcut(
+    BuildContext context, {
+    bool undecided = false,
+    bool wide = false,
+  }) {
+    final icon = undecided
+        ? const _SquareIcon(Icons.schedule_rounded, Color(0xff7857da))
+        : const _SquareIcon(Icons.inbox_outlined, Color(0xffdb711e));
+    Widget label(int? count) => Text.rich(
+      TextSpan(
+        text: undecided ? '待定' : '待删除',
+        children: [
+          if (count != null)
+            TextSpan(
+              text: ' $count 项',
+              style: TextStyle(
+                color: _muted(context),
+                fontSize: 14,
+                fontWeight: FontWeight.w400,
+              ),
             ),
+        ],
+      ),
+      maxLines: 1,
+      style: TextStyle(
+        color: _ink(context),
+        fontSize: 16,
+        fontWeight: FontWeight.w600,
+      ),
+    );
+    return Material(
+      color: _card(context),
+      borderRadius: BorderRadius.circular(19),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: Key(undecided ? 'home-pending-shortcut' : 'home-queue-shortcut'),
+        onTap: () => onOpen(
+          undecided
+              ? ScopeScreen(app, Scope.all, initialPendingOnly: true)
+              : QueueScreen(app),
+        ),
+        child: Padding(
+          padding: wide
+              ? const EdgeInsets.fromLTRB(12, 11, 14, 11)
+              : const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
+          child: Row(
+            children: [
+              icon,
+              SizedBox(width: wide ? 10 : 7),
+              Expanded(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: undecided
+                      ? FutureBuilder<int>(
+                          future: pending,
+                          builder: (_, s) => label(s.data),
+                        )
+                      : FutureBuilder<List<Map<String, Object?>>>(
+                          future: queue,
+                          builder: (_, s) => label(s.data?.length),
+                        ),
+                ),
+              ),
+              if (wide)
+                _skyLink('去复核')
+              else
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 17,
+                  color: _muted(context),
+                ),
+            ],
           ),
         ),
       ),
-    ],
-  );
+    );
+  }
 }
 
 Widget _skyLink(String label, {IconData? icon, bool subtle = false}) => Builder(
