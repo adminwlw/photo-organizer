@@ -1314,6 +1314,17 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets(
+    'tutorial bundles only a single still image for all practice steps',
+    (tester) async {
+      final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
+      final resources = manifest.listAssets().where(
+        (path) => path.startsWith('assets/tutorial'),
+      );
+      expect(resources, ['assets/tutorial/travel.webp']);
+    },
+  );
+
   final practice = find.byKey(const Key('tutorial-practice'));
   final continueLesson = find.byKey(const Key('onboarding-next'));
   Future<void> beginPractice(
@@ -1497,7 +1508,9 @@ void main() {
         tester,
         find.byKey(const ValueKey('tutorial-down-pending')),
       );
-      await tapStep(tester, find.text('看演示'));
+      await tester.ensureVisible(practice);
+      await tester.drag(practice, const Offset(0, 120));
+      await tester.pumpAndSettle();
       expect(find.textContaining('已加入待定'), findsOneWidget);
       await tapStep(tester, find.text('保存设置'));
       expect(find.textContaining('设置未保存'), findsOneWidget);
@@ -1529,7 +1542,9 @@ void main() {
       expect(find.text('开始练习'), findsOneWidget);
       await tapStep(tester, next);
       await tester.pump(const Duration(seconds: 6));
-      expect(find.text('看演示'), findsOneWidget);
+      expect(find.text('看演示'), findsNothing);
+      expect(find.byKey(const Key('tutorial-secondary')), findsNothing);
+      expect(find.byIcon(Icons.play_arrow_rounded), findsNothing);
       await tester.drag(drag, const Offset(-110, 0));
       await tester.pumpAndSettle();
       expect(find.textContaining('已切换照片'), findsOneWidget);
@@ -1550,7 +1565,7 @@ void main() {
       await tapStep(tester, find.text('模拟删除 2 项'));
       await tapStep(tester, find.text('取消'));
       await tapStep(tester, find.text('模拟删除 2 项'));
-      await tapStep(tester, find.text('确认演示'));
+      await tapStep(tester, find.text('确认模拟删除'));
       expect(find.textContaining('还剩 7 项'), findsOneWidget);
       await tapStep(tester, find.text('重置示例'));
       await tapStep(tester, find.text('移出待删'));
@@ -1596,10 +1611,18 @@ void main() {
       await tapStep(tester, find.text('返回使用技巧'));
       await tapStep(tester, find.textContaining('开始练习'));
       for (int i = 0; i < 2; i++) {
-        await tapStep(tester, find.text('看演示'));
+        expect(find.text('看演示'), findsNothing);
+        await tester.ensureVisible(practice);
+        await tester.drag(
+          practice,
+          i == 0 ? const Offset(-135, 0) : const Offset(0, -125),
+        );
+        await tester.pumpAndSettle();
         await tapStep(tester, find.byKey(const Key('onboarding-next')));
       }
-      await tapStep(tester, find.text('看演示'));
+      await tester.ensureVisible(practice);
+      await tester.drag(practice, const Offset(0, 120));
+      await tester.pumpAndSettle();
       expect(find.textContaining('已加入待定'), findsOneWidget);
       await tapStep(tester, find.text('完成'));
       expect(find.text('使用技巧'), findsOneWidget);

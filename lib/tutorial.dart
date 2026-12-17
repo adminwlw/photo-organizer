@@ -38,7 +38,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   static const _examples = [2, 4, 3, 7, 11, 8, 6, 10, 9];
   late final _path = [widget.startInTips ? _Lesson.tips : _Lesson.welcome];
   _Lesson get _page => _path.last;
-  late final _demo = AnimationController.unbounded(vsync: this);
+  late final _gestureProgress = AnimationController.unbounded(vsync: this);
   late DownSwipeAction _savedDown = widget.downAction;
   late DownSwipeAction _downChoice = _savedDown;
   List<int> _deck = List.generate(12, (i) => i);
@@ -51,6 +51,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   int? _keeper;
   final _items = [..._examples];
   final _checked = {2, 8};
+  bool _saveFailed = false;
   String? _result;
   double _drag = 0;
   bool get _fromTips => _path.contains(_Lesson.tips);
@@ -68,7 +69,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
 
   @override
   void dispose() {
-    _demo.dispose();
+    _gestureProgress.dispose();
     super.dispose();
   }
 
@@ -378,88 +379,98 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   Widget _foot(
     String primary,
     VoidCallback onTap,
-    String secondary,
-    VoidCallback secondaryTap, {
+    String? secondary,
+    VoidCallback? secondaryTap, {
     IconData? icon,
-  }) => Padding(
-    padding: const EdgeInsets.fromLTRB(24, 7, 24, 10),
-    child: Column(
-      children: [
-        FilledButton(
-          key: const Key('onboarding-next'),
-          onPressed: _busy ? null : onTap,
-          style: FilledButton.styleFrom(
-            shape: const StadiumBorder(),
-            minimumSize: const Size.fromHeight(53),
-            backgroundColor: _skyBlue,
-            foregroundColor: Colors.white,
-          ),
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
+  }) {
+    final practice = _browse || _page == _Lesson.mark || _down;
+    final next = FilledButton(
+      key: const Key('onboarding-next'),
+      onPressed: _busy ? null : onTap,
+      style: FilledButton.styleFrom(
+        shape: const StadiumBorder(),
+        minimumSize: const Size.fromHeight(53),
+        backgroundColor: _skyBlue,
+        foregroundColor: Colors.white,
+      ),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              primary,
+              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 17),
+            ),
+            if (_page == _Lesson.welcome) ...[
+              const SizedBox(width: 8),
+              const Icon(Icons.arrow_forward_rounded, size: 21),
+            ],
+          ],
+        ),
+      ),
+    );
+    final retry = secondary == null
+        ? null
+        : TextButton(
+            key: const Key('tutorial-secondary'),
+            onPressed: _busy ? null : secondaryTap,
+            style: TextButton.styleFrom(
+              foregroundColor: _page == _Lesson.permission ? _detail : _blue,
+              minimumSize: const Size.fromHeight(46),
+            ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  primary,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 17,
+                if (icon != null) ...[
+                  Icon(icon, size: 18),
+                  const SizedBox(width: 5),
+                ],
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      secondary,
+                      style: const TextStyle(fontSize: 15),
+                    ),
                   ),
                 ),
-                if (_page == _Lesson.welcome) ...[
-                  const SizedBox(width: 8),
-                  const Icon(Icons.arrow_forward_rounded, size: 21),
-                ],
               ],
             ),
-          ),
-        ),
-        Row(
-          children: [
-            Expanded(
-              child: TextButton(
-                key: const Key('tutorial-secondary'),
-                onPressed: _busy ? null : secondaryTap,
-                style: TextButton.styleFrom(
-                  foregroundColor: _page == _Lesson.permission
-                      ? _detail
-                      : _blue,
-                  minimumSize: const Size.fromHeight(46),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (icon != null) ...[
-                      Icon(icon, size: 18),
-                      const SizedBox(width: 5),
-                    ],
-                    Flexible(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          secondary,
-                          style: const TextStyle(fontSize: 15),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+          );
+    final alternative = _unsaved
+        ? TextButton(
+            key: const Key('tutorial-discard-setting'),
+            onPressed: _busy ? null : _advance,
+            style: TextButton.styleFrom(foregroundColor: _detail),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(_directDown ? '不保存，返回' : '不保存，继续'),
             ),
-            if (_unsaved)
-              Expanded(
-                child: TextButton(
-                  key: const Key('tutorial-discard-setting'),
-                  onPressed: _busy ? null : _advance,
-                  style: TextButton.styleFrom(foregroundColor: _detail),
-                  child: Text(_directDown ? '不保存，返回' : '不保存，继续'),
-                ),
-              ),
-          ],
-        ),
-      ],
-    ),
-  );
+          )
+        : retry;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 7, 24, 16),
+      child: practice
+          ? Row(
+              children: [
+                if (alternative != null) ...[
+                  Expanded(flex: 2, child: alternative),
+                  const SizedBox(width: 8),
+                ],
+                Expanded(flex: 3, child: next),
+              ],
+            )
+          : Column(
+              children: [
+                next,
+                if (retry != null)
+                  SizedBox(width: double.infinity, child: retry),
+              ],
+            ),
+    );
+  }
+
   Widget _art(Widget child, {double height = 404, double width = 390}) =>
       Expanded(
         child: Center(
@@ -652,35 +663,42 @@ class _OnboardingScreenState extends State<OnboardingScreen>
           padding: const EdgeInsets.fromLTRB(15, 9, 15, 7),
           child: Semantics(
             liveRegion: true,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (_result != null || isReview || pair || resume) ...[
-                  Icon(
-                    _result != null
-                        ? Icons.check_circle_outline_rounded
-                        : isReview
-                        ? Icons.lock_outline
-                        : resume
-                        ? Icons.history
-                        : Icons.verified_user_outlined,
-                    color: _result != null ? _green : _detail,
-                    size: 17,
-                  ),
-                  const SizedBox(width: 5),
-                ],
-                Flexible(
-                  child: Text(
-                    _result ?? hint,
-                    textAlign: TextAlign.center,
+            child: _saveFailed
+                ? Text(
+                    '设置未保存，请重试',
                     style: TextStyle(
-                      fontSize: 14,
-                      color: _result != null ? _green : _detail,
+                      color: Theme.of(context).colorScheme.error,
                     ),
+                  )
+                : Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      if (_result != null || isReview || pair || resume) ...[
+                        Icon(
+                          _result != null
+                              ? Icons.check_circle_outline_rounded
+                              : isReview
+                              ? Icons.lock_outline
+                              : resume
+                              ? Icons.history
+                              : Icons.verified_user_outlined,
+                          color: _result != null ? _green : _detail,
+                          size: 17,
+                        ),
+                        const SizedBox(width: 5),
+                      ],
+                      Flexible(
+                        child: Text(
+                          _result ?? hint,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 14,
+                            color: _result != null ? _green : _detail,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-              ],
-            ),
           ),
         ),
         _foot(
@@ -710,13 +728,17 @@ class _OnboardingScreenState extends State<OnboardingScreen>
               ? '再试一次'
               : resume
               ? '试试继续整理'
-              : '看演示',
+              : null,
           reset
               ? () => setState(_page.index <= 3 ? _restartPractice : _reset)
               : resume
               ? _continueHere
-              : _play,
-          icon: reset ? Icons.replay_rounded : Icons.play_arrow_rounded,
+              : null,
+          icon: reset
+              ? Icons.replay_rounded
+              : resume
+              ? Icons.arrow_forward_rounded
+              : null,
         ),
       ],
     );
@@ -744,28 +766,29 @@ class _OnboardingScreenState extends State<OnboardingScreen>
             });
 
   void _restartPractice() {
-    _demo.value = 0;
+    _gestureProgress.value = 0;
     _settlingStep = 0;
     _drag = 0;
     _dragging = _zoom = _practiced = false;
     _trials = _marked = 0;
     _result = null;
+    _saveFailed = false;
     _current = 2;
   }
 
   Future<void> _saveChoice() async {
     if (_busy || !_unsaved) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _saveFailed = false;
+    });
     try {
       await widget.onSaveDownAction!(_downChoice);
       if (!mounted) return;
       _savedDown = _downChoice;
       _advance();
     } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('设置未保存，请重试')));
-      }
+      if (mounted) setState(() => _saveFailed = true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -844,9 +867,9 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     ),
   );
 
-  // One unit moves exactly one slot. The same fractional position drives both
-  // the filmstrip and all cards during touch, assisted playback and settling.
-  Future<void> _settle(int steps, {bool demo = false}) async {
+  // The same fractional position drives the filmstrip and all cards
+  // during a user gesture and the final settling animation.
+  Future<void> _settle(int steps) async {
     if (_busy || !_canPractice) return;
     _dragging = false;
     _settlingStep = steps;
@@ -854,18 +877,19 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     final idle = _down && _downChoice == DownSwipeAction.none;
     if (!_reduce) {
       try {
-        final remaining = (steps - _demo.value).abs().clamp(0.0, 2.0);
-        await _demo
+        final remaining = (steps - _gestureProgress.value).abs().clamp(
+          0.0,
+          2.0,
+        );
+        await _gestureProgress
             .animateTo(
               steps.toDouble(),
-              duration: Duration(
-                milliseconds: demo ? 610 : (140 + remaining * 128).round(),
-              ),
-              curve: demo ? Curves.easeInOutCubic : Curves.easeOutCubic,
+              duration: Duration(milliseconds: (140 + remaining * 128).round()),
+              curve: Curves.easeOutCubic,
             )
             .orCancel;
         if (idle && steps != 0) {
-          await _demo
+          await _gestureProgress
               .animateTo(
                 0,
                 duration: const Duration(milliseconds: 180),
@@ -883,7 +907,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   void _finishStep(int steps) {
     setState(() {
       _settlingStep = 0;
-      _demo.value = 0;
+      _gestureProgress.value = 0;
       if (steps == 0) return;
       _zoom = false;
       _practiced = true;
@@ -910,14 +934,10 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     });
   }
 
-  void _play() {
-    if (!_demo.isAnimating && !_dragging) unawaited(_settle(1, demo: true));
-  }
-
   void _jump(int index) {
     if (_dragging || !_browse) return;
     final delta = (index - _current + 2) % _film.length - 2;
-    if (delta == 0 && !_demo.isAnimating) return;
+    if (delta == 0 && !_gestureProgress.isAnimating) return;
     unawaited(_settle(delta));
   }
 
@@ -925,13 +945,13 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     if (_busy || !_canPractice) return;
     // A second swipe acts on the next sample even when the previous
     // photo is still settling into the counter.
-    final finishPrevious = !_browse && _demo.isAnimating;
-    _demo.stop();
+    final finishPrevious = !_browse && _gestureProgress.isAnimating;
+    _gestureProgress.stop();
     if (finishPrevious) {
       _finishStep(_settlingStep);
       if (!_canPractice) return;
     }
-    _drag = _demo.value;
+    _drag = _gestureProgress.value;
     _dragging = true;
     if (_zoom) setState(() => _zoom = false);
   }
@@ -948,7 +968,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                         ? 202
                         : -202))
             .clamp(_browse ? -1.0 : 0.0, 1.0);
-    if (!_reduce) _demo.value = _drag;
+    if (!_reduce) _gestureProgress.value = _drag;
   }
 
   void _endDrag(DragEndDetails details) {
@@ -983,7 +1003,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
           onVerticalDragCancel: vertical ? _cancelDrag : null,
           child: RepaintBoundary(
             child: AnimatedBuilder(
-              animation: _demo,
+              animation: _gestureProgress,
               builder: (_, _) => horizontal ? _carousel() : _stackPractice(),
             ),
           ),
@@ -993,7 +1013,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   }
 
   Widget _carousel() {
-    final center = _current + _demo.value;
+    final center = _current + _gestureProgress.value;
     double slot(int i) => (i - center + 2.5) % _film.length - 2.5;
     double focus(int i) =>
         Curves.easeInOut.transform((1 - slot(i).abs()).clamp(0.0, 1.0));
@@ -1037,7 +1057,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onDoubleTap: () {
-              if (_demo.isAnimating || _dragging) return;
+              if (_gestureProgress.isAnimating || _dragging) return;
               setState(() {
                 _zoom = !_zoom;
                 _result = _zoom ? '再双击一次，回到原图' : null;
@@ -1045,7 +1065,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
             },
           ),
         ),
-        if (!_practiced && !_zoom && _demo.value == 0)
+        if (!_practiced && !_zoom && _gestureProgress.value == 0)
           Positioned(
             top: 211,
             child: IgnorePointer(child: _guide(true, false)),
@@ -1093,7 +1113,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   }
 
   Widget _stackPractice() {
-    final progress = _demo.value.clamp(0.0, 1.0);
+    final progress = _gestureProgress.value.clamp(0.0, 1.0);
     final undo = _down && _downChoice == DownSwipeAction.undo;
     final pending = _down && _downChoice == DownSwipeAction.pending;
     final back = _down && _downChoice == DownSwipeAction.returnToAlbum;
@@ -1285,7 +1305,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
             ),
           ),
         ),
-        if (!_practiced && _demo.value == 0 && _canPractice)
+        if (!_practiced && _gestureProgress.value == 0 && _canPractice)
           Positioned(
             top: _down ? 178 : 138,
             child: IgnorePointer(child: _guide(false, _down)),
@@ -1452,7 +1472,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                   backgroundColor: const Color(0xffc72d3d),
                   foregroundColor: Colors.white,
                 ),
-                child: const Text('确认演示'),
+                child: const Text('确认模拟删除'),
               ),
               TextButton(
                 onPressed: () => Navigator.pop(ctx, false),
@@ -1762,7 +1782,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                           vertical: 6,
                         ),
                         child: const Text(
-                          '▶  开始练习',
+                          '开始练习',
                           style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w600,
@@ -2166,7 +2186,7 @@ class _TravelPhoto extends StatelessWidget {
                   -1402 / 3 * (index ~/ 4) - 2,
                 ),
                 child: Image.asset(
-                  'assets/tutorial/travel.png',
+                  'assets/tutorial/travel.webp',
                   width: 1122,
                   height: 1402,
                   fit: BoxFit.fill,
