@@ -1749,6 +1749,15 @@ void main() {
     final badge = find.byKey(const Key('queue-count-badge'));
     expect(badge, findsOneWidget);
     expect(tester.getSize(badge).width, greaterThan(22));
+    final trash = find.descendant(
+      of: find.byKey(const Key('review-delete-inbox')),
+      matching: find.byIcon(Icons.delete_outline_rounded),
+    );
+    expect(
+      tester.getBottomLeft(badge).dy,
+      lessThanOrEqualTo(tester.getTopLeft(trash).dy),
+    );
+    expect(tester.getTopLeft(badge).dy, greaterThanOrEqualTo(0));
     expect(tester.getTopLeft(badge).dx, greaterThanOrEqualTo(0));
     expect(
       tester.getTopRight(badge).dx,
@@ -3699,7 +3708,17 @@ void main() {
       await tester.tap(mark);
       await tester.pumpAndSettle();
       expect(store.pending.single.id, 'photo');
-      expect(find.byKey(const Key('pending-count-badge')), findsOneWidget);
+      final badge = find.byKey(const Key('pending-count-badge'));
+      expect(badge, findsOneWidget);
+      final clock = find.descendant(
+        of: inbox,
+        matching: find.byIcon(Icons.schedule_rounded),
+      );
+      expect(
+        tester.getBottomLeft(badge).dy,
+        lessThanOrEqualTo(tester.getTopLeft(clock).dy),
+      );
+      expect(tester.getSize(badge).width, lessThan(22));
       expect(
         find.byKey(const ValueKey('review-media-next-photo')),
         findsOneWidget,

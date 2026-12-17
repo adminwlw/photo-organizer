@@ -355,7 +355,7 @@ class _GlassActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => _GlassSurface(
-    radius: 18,
+    radius: 26,
     child: TextButton.icon(
       key: buttonKey,
       onPressed: onPressed,
@@ -5502,19 +5502,18 @@ class _ReviewScreenState extends State<ReviewScreen>
           ),
         if (count > 0)
           Positioned(
-            top: -3,
-            right: -3,
+            top: -7,
+            right: -5,
             child: IgnorePointer(
               child: Container(
                 key: Key(pending ? 'pending-count-badge' : 'queue-count-badge'),
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                constraints: const BoxConstraints(minWidth: 21, maxWidth: 38),
-                height: 21,
-                alignment: Alignment.center,
+                padding: const EdgeInsets.symmetric(horizontal: 3),
+                constraints: const BoxConstraints(minWidth: 18, maxWidth: 34),
+                height: 18,
                 decoration: BoxDecoration(
                   color: pending ? const Color(0xff7045c4) : _skyBlue,
                   borderRadius: BorderRadius.circular(15),
-                  border: Border.all(color: Colors.white, width: 1.3),
+                  border: Border.all(color: Colors.white, width: 1.1),
                 ),
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
@@ -5523,7 +5522,7 @@ class _ReviewScreenState extends State<ReviewScreen>
                     semanticsLabel: '$count 项',
                     style: const TextStyle(
                       color: Colors.white,
-                      fontSize: 11,
+                      fontSize: 10.5,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
