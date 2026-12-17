@@ -12,16 +12,18 @@ enum _Lesson {
   resume,
 }
 
-// Lessons have no access to the user's store, permission APIs or media library.
+// Practice uses bundled samples. Only an explicit save may update the gesture preference.
 class OnboardingScreen extends StatefulWidget {
   const OnboardingScreen({
     super.key,
     required this.downAction,
+    this.onSaveDownAction,
     required this.onDone,
     this.onDefer,
     this.startInTips = false,
   });
   final DownSwipeAction downAction;
+  final Future<void> Function(DownSwipeAction)? onSaveDownAction;
   final Future<void> Function() onDone;
   final Future<void> Function()? onDefer;
   final bool startInTips;
@@ -36,10 +38,13 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   static const _examples = [2, 4, 3, 7, 11, 8, 6, 10, 9];
   late final _path = [widget.startInTips ? _Lesson.tips : _Lesson.welcome];
   _Lesson get _page => _path.last;
-  late final _demo = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 620),
-  );
+  late final _demo = AnimationController.unbounded(vsync: this);
+  late DownSwipeAction _savedDown = widget.downAction;
+  late DownSwipeAction _downChoice = _savedDown;
+  List<int> _deck = List.generate(12, (i) => i);
+  int _marked = 0, _trials = 0, _undoSeed = 1;
+  bool _dragging = false;
+  int _settlingStep = 0;
   bool _busy = false, _practiced = false, _zoom = false, _other = false;
   int _current = 2;
   bool _wholeGroup = false;
@@ -49,8 +54,6 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   String? _result;
   double _drag = 0;
   bool get _fromTips => _path.contains(_Lesson.tips);
-  bool get _canUndo => widget.downAction == DownSwipeAction.undo;
-  bool get _pending => widget.downAction == DownSwipeAction.pending;
   bool get _reduce => MediaQuery.disableAnimationsOf(context);
   Duration get _speed => Duration(milliseconds: _reduce ? 0 : 220);
   Color get _blue => _accent(context);
@@ -70,10 +73,9 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   }
 
   void _reset() {
-    _demo.reset();
-    _drag = 0;
-    _practiced = _zoom = _wholeGroup = _other = false;
-    _current = 2;
+    _restartPractice();
+    _downChoice = _savedDown;
+    _wholeGroup = _other = false;
     _result = null;
     _keeper = null;
     _items
@@ -85,6 +87,10 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   }
 
   void _go(_Lesson next) => setState(() {
+    if (next == _Lesson.mark) {
+      _deck = {_film[_current], ..._film, ..._examples}.toList();
+    }
+    if (next == _Lesson.down) _undoSeed = _marked > 0 ? _marked : 1;
     _reset();
     _path.add(next);
   });
@@ -118,7 +124,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   }
 
   void _advance() {
-    if (_page == _Lesson.review && _fromTips) {
+    if (_directDown || _page == _Lesson.review && _fromTips) {
       _tips();
       return;
     }
@@ -187,7 +193,11 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     builder: (context, b) {
       final zoom = MediaQuery.textScalerOf(context).scale(16) / 16;
       final minHeight =
-          (_page == _Lesson.welcome ? 470.0 : 590.0) +
+          (_page == _Lesson.welcome
+              ? 470.0
+              : _down
+              ? 626.0
+              : 590.0) +
           ((zoom - 1).clamp(0, 3) * 340);
       final height = b.maxHeight < minHeight ? minHeight : b.maxHeight;
       final body = SizedBox(
@@ -231,6 +241,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
       _Lesson.permission => '照片访问权限',
       _Lesson.resume => '继续整理',
       _Lesson.compare => '相似照片',
+      _Lesson.down when _directDown => '下滑动作',
       _Lesson.review
           when _fromTips && _path[_path.length - 2] == _Lesson.tips =>
         '复核待删除',
@@ -298,7 +309,9 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                 ? null
                 : TextButton(
                     style: TextButton.styleFrom(padding: EdgeInsets.zero),
-                    onPressed: _fromTips
+                    onPressed: _busy
+                        ? null
+                        : _fromTips
                         ? _tips
                         : () => _go(_Lesson.permission),
                     child: Text(
@@ -401,23 +414,48 @@ class _OnboardingScreenState extends State<OnboardingScreen>
             ),
           ),
         ),
-        TextButton(
-          key: const Key('tutorial-secondary'),
-          onPressed: _busy ? null : secondaryTap,
-          style: TextButton.styleFrom(
-            foregroundColor: _page == _Lesson.permission ? _detail : _blue,
-            minimumSize: const Size.fromHeight(46),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (icon != null) ...[
-                Icon(icon, size: 18),
-                const SizedBox(width: 5),
-              ],
-              Text(secondary, style: const TextStyle(fontSize: 15)),
-            ],
-          ),
+        Row(
+          children: [
+            Expanded(
+              child: TextButton(
+                key: const Key('tutorial-secondary'),
+                onPressed: _busy ? null : secondaryTap,
+                style: TextButton.styleFrom(
+                  foregroundColor: _page == _Lesson.permission
+                      ? _detail
+                      : _blue,
+                  minimumSize: const Size.fromHeight(46),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (icon != null) ...[
+                      Icon(icon, size: 18),
+                      const SizedBox(width: 5),
+                    ],
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          secondary,
+                          style: const TextStyle(fontSize: 15),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (_unsaved)
+              Expanded(
+                child: TextButton(
+                  key: const Key('tutorial-discard-setting'),
+                  onPressed: _busy ? null : _advance,
+                  style: TextButton.styleFrom(foregroundColor: _detail),
+                  child: Text(_directDown ? '不保存，返回' : '不保存，继续'),
+                ),
+              ),
+          ],
         ),
       ],
     ),
@@ -571,18 +609,8 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     final down = _page == _Lesson.down;
     final (first, second, body) = switch (_page) {
       _Lesson.browse => ('左右滑', '，翻看照片', '左滑看下一张，右滑看上一张。\n双击放大，仔细看看细节。'),
-      _Lesson.mark => ('上滑', '，加入待删除', '上滑只做标记，原图还在相册里。\n想留下来，复核时点「移出待删」。'),
-      _Lesson.down when _pending => (
-        '下滑',
-        '，先放待定',
-        '在「待定」中点「保留」会取消标记。\n点「加入待删除」后，仍需复核。',
-      ),
-      _Lesson.down when !_canUndo => (
-        '点撤回',
-        '，取消标记',
-        '当前设置为下滑${widget.downAction == DownSwipeAction.none ? "不执行操作" : "返回相册"}。\n点左下角的撤回按钮可以取消标记。',
-      ),
-      _Lesson.down => ('下滑', '，撤回上一步', '默认下滑能撤回刚才的标记。\n系统确认删除后，不能用这个手势恢复。'),
+      _Lesson.mark => ('上滑', '，加入待删除', '连续上滑，试着标记几张示例照片。\n这里只做练习，不会删除你的照片。'),
+      _Lesson.down => ('下滑', '，由你设置', '选一个动作，向下滑动照片试试。\n以后也可以在「我的」里修改。'),
       _Lesson.review => ('选好后，', '再确认', '在「待删除」里勾选要删除的照片。\n系统确认后只删选中的，其余留在这里。'),
       _Lesson.compare => (
         '相似照片，',
@@ -597,8 +625,12 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     final hint = switch (_page) {
       _Lesson.browse => _zoom ? '再双击一次，回到原图' : '试着把照片向左或向右滑',
       _Lesson.mark => '试着把照片向上滑',
-      _Lesson.down when _pending => '向下滑动照片，试着标记待定',
-      _Lesson.down => _canUndo ? '向下滑动照片，或点左下角的撤回按钮' : '试着点左下角的撤回按钮',
+      _Lesson.down => switch (_downChoice) {
+        DownSwipeAction.undo => '下滑一次，撤回上一张待删标记',
+        DownSwipeAction.pending => '下滑放入待定，以后再决定去留',
+        DownSwipeAction.returnToAlbum => '下滑回到相册，保留当前照片',
+        DownSwipeAction.none => '下滑不执行操作，照片会回到原位',
+      },
       _Lesson.review => '这里只是练习，不会删除真实照片',
       _Lesson.compare => '全选后仍需点「加入待删除」并复核',
       _ => '不用从第一张重新开始',
@@ -607,6 +639,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     return Column(
       children: [
         _heading(first, second, body, emphasisFirst: _page.index <= 3),
+        if (down) _downOptions(),
         if (isReview)
           _review()
         else if (pair)
@@ -651,27 +684,35 @@ class _OnboardingScreenState extends State<OnboardingScreen>
           ),
         ),
         _foot(
-          pair && _other
+          _unsaved
+              ? (_directDown ? '保存设置' : '保存设置并继续')
+              : _directDown
+              ? '返回使用技巧'
+              : pair && _other
               ? '模拟加入待删除'
               : pair || resume || isReview && _fromTips
               ? '返回使用技巧'
               : down
               ? '练习复核'
               : '下一步',
-          pair && _other
+          _unsaved
+              ? _saveChoice
+              : pair && _other
               ? _addOther
               : pair || resume
               ? _tips
               : _advance,
           isReview || pair
               ? '重置示例'
+              : _page == _Lesson.mark && _practiced
+              ? '再练一轮'
               : _practiced
               ? '再试一次'
               : resume
               ? '试试继续整理'
               : '看演示',
           reset
-              ? () => setState(_reset)
+              ? () => setState(_page.index <= 3 ? _restartPractice : _reset)
               : resume
               ? _continueHere
               : _play,
@@ -681,286 +722,605 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     );
   }
 
-  Future<void> _play() async {
-    if (_demo.isAnimating) return;
-    if (!_reduce) {
-      try {
-        await _demo.forward(from: 0).orCancel;
-      } on TickerCanceled {
-        return;
+  bool get _directDown =>
+      _page == _Lesson.down &&
+      _path.length > 1 &&
+      _path[_path.length - 2] == _Lesson.tips;
+  bool get _unsaved =>
+      _page == _Lesson.down &&
+      _downChoice != _savedDown &&
+      widget.onSaveDownAction != null;
+  bool get _browse => _page == _Lesson.browse;
+  bool get _down => _page == _Lesson.down;
+  bool get _canPractice =>
+      _browse ||
+      (!_down
+          ? _marked < _examples.length
+          : switch (_downChoice) {
+              DownSwipeAction.undo => _trials < _undoSeed,
+              DownSwipeAction.pending => _trials < _examples.length,
+              DownSwipeAction.returnToAlbum => _trials == 0,
+              DownSwipeAction.none => true,
+            });
+
+  void _restartPractice() {
+    _demo.value = 0;
+    _settlingStep = 0;
+    _drag = 0;
+    _dragging = _zoom = _practiced = false;
+    _trials = _marked = 0;
+    _result = null;
+    _current = 2;
+  }
+
+  Future<void> _saveChoice() async {
+    if (_busy || !_unsaved) return;
+    setState(() => _busy = true);
+    try {
+      await widget.onSaveDownAction!(_downChoice);
+      if (!mounted) return;
+      _savedDown = _downChoice;
+      _advance();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('设置未保存，请重试')));
       }
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
-    if (mounted) _complete();
   }
 
-  void _complete({int? index}) {
-    setState(() {
-      _demo.reset();
-      _drag = 0;
-      _zoom = false;
-      _practiced = true;
-      if (_page == _Lesson.browse) {
-        _current = index ?? (_current + 1) % _film.length;
-        _result = '已切换照片，试试双击放大';
-      } else if (_page == _Lesson.mark) {
-        _result = '已加入待删除，原图还在';
-      } else {
-        _result = _pending ? '已加入待定，稍后可以继续整理' : '已撤回，刚才的照片回来了';
-      }
-    });
-  }
-
-  void _endDrag(DragEndDetails details) {
-    final v = details.primaryVelocity ?? 0;
-    final d = _drag.abs() > 36
-        ? _drag
-        : v.abs() > 420
-        ? v
-        : 0;
-    if (d == 0 ||
-        (_page == _Lesson.mark && d > 0) ||
-        (_page == _Lesson.down && d < 0)) {
-      setState(() => _drag = 0);
-      return;
-    }
-    _complete(index: (_current + (d > 0 ? -1 : 1)) % _film.length);
-  }
-
-  void _move(DragUpdateDetails details) {
-    if (!_demo.isAnimating) setState(() => _drag += details.primaryDelta ?? 0);
-  }
-
-  void _cancelDrag() => setState(() => _drag = 0);
-
-  Widget _gesture() {
-    final browse = _page == _Lesson.browse, down = _page == _Lesson.down;
-    final vertical = !browse && !_practiced && (!down || _pending || _canUndo);
-    final waiting = down && _pending;
-    final queued = down ? !_practiced : _practiced;
-    final photo = browse
-        ? _film[_current]
-        : waiting
-        ? (_practiced ? 7 : 5)
-        : queued
-        ? 5
-        : 1;
-    return _art(
-      GestureDetector(
-        key: const Key('tutorial-practice'),
-        behavior: HitTestBehavior.opaque,
-        onHorizontalDragUpdate: browse ? _move : null,
-        onHorizontalDragEnd: browse ? _endDrag : null,
-        onHorizontalDragCancel: browse ? _cancelDrag : null,
-        onVerticalDragUpdate: vertical ? _move : null,
-        onVerticalDragEnd: vertical ? _endDrag : null,
-        onVerticalDragCancel: vertical ? _cancelDrag : null,
-        onDoubleTap: browse
-            ? () => setState(() {
-                _zoom = !_zoom;
-                _result = _zoom ? '再双击一次，回到原图' : null;
-              })
-            : null,
-        child: Stack(
-          clipBehavior: Clip.hardEdge,
-          alignment: Alignment.center,
-          children: [
-            if (browse) ...[
-              _print(
-                _film[(_current - 1) % _film.length],
-                -115,
-                46,
-                169,
-                258,
-                -.1,
-              ),
-              _print(
-                _film[(_current + 1) % _film.length],
-                336,
-                46,
-                169,
-                258,
-                .1,
-              ),
-              Positioned(
-                bottom: 4,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (int i = 0; i < _film.length; i++)
-                      Semantics(
-                        selected: _current == i,
-                        label: '第 ${i + 1} 张',
-                        button: true,
-                        child: GestureDetector(
-                          onTap: () => _complete(index: i),
-                          child: AnimatedContainer(
-                            duration: _speed,
-                            width: i == _current ? 52 : 45,
-                            height: i == _current ? 58 : 50,
-                            margin: const EdgeInsets.symmetric(horizontal: 1),
-                            padding: const EdgeInsets.all(2),
-                            decoration: BoxDecoration(
-                              border: Border.all(
-                                width: 2,
-                                color: i == _current
-                                    ? _blue
-                                    : Colors.transparent,
-                              ),
-                              borderRadius: BorderRadius.circular(13),
+  Widget _downOptions() => Padding(
+    padding: const EdgeInsets.fromLTRB(17, 0, 17, 8),
+    child: Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: _surface,
+        borderRadius: BorderRadius.circular(21),
+      ),
+      child: Row(
+        children: [
+          for (final (action, icon, label) in const [
+            (DownSwipeAction.undo, Icons.undo_rounded, '撤回'),
+            (DownSwipeAction.pending, Icons.schedule_rounded, '待定'),
+            (DownSwipeAction.returnToAlbum, Icons.grid_view_rounded, '返回相册'),
+            (DownSwipeAction.none, Icons.remove_circle_outline_rounded, '无操作'),
+          ])
+            Expanded(
+              child: Semantics(
+                selected: _downChoice == action,
+                button: true,
+                child: GestureDetector(
+                  key: ValueKey('tutorial-down-${action.name}'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _busy
+                      ? null
+                      : () => setState(() {
+                          _restartPractice();
+                          _downChoice = action;
+                        }),
+                  child: AnimatedContainer(
+                    duration: _speed,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 3,
+                      vertical: 7,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _downChoice == action
+                          ? _skyBlue
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(17),
+                    ),
+                    child: Column(
+                      children: [
+                        Icon(
+                          icon,
+                          size: 20,
+                          color: _downChoice == action ? Colors.white : _detail,
+                        ),
+                        const SizedBox(height: 3),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            label,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: _downChoice == action
+                                  ? Colors.white
+                                  : _text,
                             ),
-                            child: _TravelPhoto(_film[i], radius: 8),
                           ),
                         ),
-                      ),
-                  ],
-                ),
-              ),
-            ] else ...[
-              Positioned(
-                top: 2,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 10,
-                  ),
-                  decoration: BoxDecoration(
-                    color: _surface,
-                    borderRadius: BorderRadius.circular(25),
-                    boxShadow: _shadow,
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        waiting
-                            ? Icons.schedule_outlined
-                            : Icons.delete_outline_rounded,
-                        color: waiting
-                            ? const Color(0xff9967ea)
-                            : const Color(0xffdf7425),
-                        size: 21,
-                      ),
-                      const SizedBox(width: 7),
-                      Text(
-                        waiting ? '待定' : '待删除',
-                        style: TextStyle(
-                          color: _text,
-                          fontWeight: FontWeight.w600,
-                          fontSize: 15,
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Text(
-                        (waiting ? _practiced : queued) ? '1' : '0',
-                        key: const Key('tutorial-count'),
-                        style: TextStyle(
-                          color: _blue,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              _print(
-                waiting
-                    ? (_practiced ? 3 : 7)
-                    : queued
-                    ? 7
-                    : 5,
-                down ? 65 : 96,
-                83,
-                228,
-                296,
-                down ? -.11 : .11,
-              ),
-            ],
-            Positioned(
-              left: browse ? 74 : 81,
-              top: browse ? 9 : 80,
-              width: browse ? 242 : 228,
-              height: browse ? 318 : 296,
-              child: AnimatedBuilder(
-                animation: _demo,
-                builder: (_, child) {
-                  final t = Curves.easeInOut.transform(_demo.value);
-                  final offset =
-                      (_reduce ? 0 : _drag) +
-                      (down ? 1 : -1) * t * (browse ? 200 : 135);
-                  return Transform.translate(
-                    offset: browse
-                        ? Offset(offset.toDouble(), 0)
-                        : Offset(0, offset.toDouble()),
-                    child: Transform.scale(
-                      scale: browse ? 1 : 1 - .26 * t,
-                      child: Transform.rotate(
-                        angle: browse
-                            ? 0
-                            : down
-                            ? .05
-                            : -.05,
-                        child: child,
-                      ),
-                    ),
-                  );
-                },
-                child: Container(
-                  clipBehavior: Clip.antiAlias,
-                  padding: EdgeInsets.all(browse ? 0 : 5),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(25),
-                    boxShadow: _shadow,
-                  ),
-                  child: AnimatedSwitcher(
-                    duration: _speed,
-                    child: ClipRRect(
-                      key: ValueKey(photo),
-                      borderRadius: BorderRadius.circular(browse ? 24 : 20),
-                      child: AnimatedScale(
-                        scale: _zoom ? 1.88 : 1,
-                        duration: _speed,
-                        child: SizedBox.expand(
-                          child: _TravelPhoto(photo, radius: 0),
-                        ),
-                      ),
+                      ],
                     ),
                   ),
                 ),
               ),
             ),
-            if (!_practiced && !_zoom && _drag == 0 && (browse || vertical))
-              Positioned(
-                top: browse
-                    ? 211
-                    : down
-                    ? 182
-                    : 138,
-                child: IgnorePointer(child: _guide(browse, down)),
+        ],
+      ),
+    ),
+  );
+
+  // One unit moves exactly one slot. The same fractional position drives both
+  // the filmstrip and all cards during touch, assisted playback and settling.
+  Future<void> _settle(int steps, {bool demo = false}) async {
+    if (_busy || !_canPractice) return;
+    _dragging = false;
+    _settlingStep = steps;
+    _drag = 0;
+    final idle = _down && _downChoice == DownSwipeAction.none;
+    if (!_reduce) {
+      try {
+        final remaining = (steps - _demo.value).abs().clamp(0.0, 2.0);
+        await _demo
+            .animateTo(
+              steps.toDouble(),
+              duration: Duration(
+                milliseconds: demo ? 610 : (140 + remaining * 128).round(),
               ),
-            if (down && !waiting && !_practiced) ...[
-              _print(1, 48, 38, 76, 93, -.2, border: 3),
-              Positioned(
-                left: 49,
-                top: 314,
-                child: IconButton.filled(
-                  key: const Key('tutorial-undo'),
-                  tooltip: '撤回上一步',
-                  onPressed: () => _complete(),
-                  style: IconButton.styleFrom(
-                    backgroundColor: _surface,
-                    foregroundColor: _blue,
-                    minimumSize: const Size.square(58),
-                  ),
-                  icon: const Icon(Icons.undo_rounded, size: 31),
-                ),
-              ),
-            ],
-          ],
+              curve: demo ? Curves.easeInOutCubic : Curves.easeOutCubic,
+            )
+            .orCancel;
+        if (idle && steps != 0) {
+          await _demo
+              .animateTo(
+                0,
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
+              )
+              .orCancel;
+        }
+      } on TickerCanceled {
+        return;
+      }
+    }
+    if (mounted) _finishStep(steps);
+  }
+
+  void _finishStep(int steps) {
+    setState(() {
+      _settlingStep = 0;
+      _demo.value = 0;
+      if (steps == 0) return;
+      _zoom = false;
+      _practiced = true;
+      if (_browse) {
+        _current = (_current + steps) % _film.length;
+        _result = '已切换照片，试试双击放大';
+      } else if (!_down) {
+        _marked++;
+        _result = _canPractice
+            ? '已标记 $_marked 张，继续上滑试试'
+            : '已练习 $_marked 张，还可以再来一轮';
+      } else {
+        _trials++;
+        _result = switch (_downChoice) {
+          DownSwipeAction.undo =>
+            _trials == _undoSeed
+                ? '已全部撤回，原图仍在相册中'
+                : '已撤回 1 张，还能撤回 ${_undoSeed - _trials} 张',
+          DownSwipeAction.pending => '已加入待定，稍后可以继续整理',
+          DownSwipeAction.returnToAlbum => '已回到示例相册，没有更改照片',
+          DownSwipeAction.none => '照片保持原位，没有添加标记',
+        };
+      }
+    });
+  }
+
+  void _play() {
+    if (!_demo.isAnimating && !_dragging) unawaited(_settle(1, demo: true));
+  }
+
+  void _jump(int index) {
+    if (_dragging || !_browse) return;
+    final delta = (index - _current + 2) % _film.length - 2;
+    if (delta == 0 && !_demo.isAnimating) return;
+    unawaited(_settle(delta));
+  }
+
+  void _beginDrag(DragStartDetails details) {
+    if (_busy || !_canPractice) return;
+    // A second swipe acts on the next sample even when the previous
+    // photo is still settling into the counter.
+    final finishPrevious = !_browse && _demo.isAnimating;
+    _demo.stop();
+    if (finishPrevious) {
+      _finishStep(_settlingStep);
+      if (!_canPractice) return;
+    }
+    _drag = _demo.value;
+    _dragging = true;
+    if (_zoom) setState(() => _zoom = false);
+  }
+
+  void _move(DragUpdateDetails details) {
+    if (!_dragging) return;
+    final delta = details.primaryDelta ?? 0;
+    _drag =
+        (_drag +
+                delta /
+                    (_browse
+                        ? -226
+                        : _down
+                        ? 202
+                        : -202))
+            .clamp(_browse ? -1.0 : 0.0, 1.0);
+    if (!_reduce) _demo.value = _drag;
+  }
+
+  void _endDrag(DragEndDetails details) {
+    if (!_dragging) return;
+    final v = (details.primaryVelocity ?? 0) * (_down ? 1 : -1);
+    final fling = v.abs() > 480 && _drag.abs() > .055 && v.sign == _drag.sign;
+    final commit = fling || (_drag.abs() >= .20 && v * _drag.sign > -500);
+    unawaited(_settle(commit ? _drag.sign.toInt() : 0));
+  }
+
+  void _cancelDrag() {
+    if (_dragging) unawaited(_settle(0));
+  }
+
+  Widget _gesture() {
+    final horizontal = _browse;
+    final vertical = !horizontal && _canPractice;
+    return _art(
+      Listener(
+        onPointerCancel: (_) => _cancelDrag(),
+        child: GestureDetector(
+          key: const Key('tutorial-practice'),
+          behavior: HitTestBehavior.opaque,
+          dragStartBehavior: DragStartBehavior.down,
+          onHorizontalDragStart: horizontal ? _beginDrag : null,
+          onHorizontalDragUpdate: horizontal ? _move : null,
+          onHorizontalDragEnd: horizontal ? _endDrag : null,
+          onHorizontalDragCancel: horizontal ? _cancelDrag : null,
+          onVerticalDragStart: vertical ? _beginDrag : null,
+          onVerticalDragUpdate: vertical ? _move : null,
+          onVerticalDragEnd: vertical ? _endDrag : null,
+          onVerticalDragCancel: vertical ? _cancelDrag : null,
+          child: RepaintBoundary(
+            child: AnimatedBuilder(
+              animation: _demo,
+              builder: (_, _) => horizontal ? _carousel() : _stackPractice(),
+            ),
+          ),
         ),
       ),
     );
   }
+
+  Widget _carousel() {
+    final center = _current + _demo.value;
+    double slot(int i) => (i - center + 2.5) % _film.length - 2.5;
+    double focus(int i) =>
+        Curves.easeInOut.transform((1 - slot(i).abs()).clamp(0.0, 1.0));
+    return Stack(
+      clipBehavior: Clip.hardEdge,
+      alignment: Alignment.center,
+      children: [
+        for (int i = 0; i < _film.length; i++)
+          if (slot(i).abs() < 1.55)
+            Positioned(
+              key: ValueKey('tutorial-card-$i'),
+              left: 195 + 226 * slot(i) - (169 + 73 * focus(i)) / 2,
+              top: 46 - 37 * focus(i),
+              width: 169 + 73 * focus(i),
+              height: 258 + 60 * focus(i),
+              child: Transform.rotate(
+                angle: slot(i).clamp(-1.0, 1.0) * .09,
+                child: Container(
+                  padding: EdgeInsets.all(4 * (1 - focus(i))),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(24),
+                    boxShadow: _shadow,
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(20 + 4 * focus(i)),
+                    child: AnimatedScale(
+                      scale: i == _current && _zoom ? 1.88 : 1,
+                      duration: _speed,
+                      child: _TravelPhoto(_film[i], radius: 0),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        Positioned(
+          left: 0,
+          right: 0,
+          top: 0,
+          height: 334,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onDoubleTap: () {
+              if (_demo.isAnimating || _dragging) return;
+              setState(() {
+                _zoom = !_zoom;
+                _result = _zoom ? '再双击一次，回到原图' : null;
+              });
+            },
+          ),
+        ),
+        if (!_practiced && !_zoom && _demo.value == 0)
+          Positioned(
+            top: 211,
+            child: IgnorePointer(child: _guide(true, false)),
+          ),
+        Positioned(
+          bottom: 3,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (int i = 0; i < _film.length; i++)
+                Semantics(
+                  selected: center.round() % _film.length == i,
+                  label: '第 ${i + 1} 张',
+                  button: true,
+                  child: GestureDetector(
+                    key: ValueKey('tutorial-thumb-$i'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => _jump(i),
+                    child: SizedBox(
+                      width: 55,
+                      height: 60,
+                      child: Center(
+                        child: Container(
+                          width: 45 + 8 * focus(i),
+                          height: 49 + 10 * focus(i),
+                          padding: const EdgeInsets.all(2),
+                          decoration: BoxDecoration(
+                            border: Border.all(
+                              color: _blue.withValues(alpha: focus(i)),
+                              width: 2,
+                            ),
+                            borderRadius: BorderRadius.circular(13),
+                          ),
+                          child: _TravelPhoto(_film[i], radius: 8),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _stackPractice() {
+    final progress = _demo.value.clamp(0.0, 1.0);
+    final undo = _down && _downChoice == DownSwipeAction.undo;
+    final pending = _down && _downChoice == DownSwipeAction.pending;
+    final back = _down && _downChoice == DownSwipeAction.returnToAlbum;
+    final passive = _down && _downChoice == DownSwipeAction.none;
+    final count = !_down
+        ? _marked
+        : undo
+        ? _undoSeed - _trials
+        : _trials;
+    final done = !_down && !_canPractice;
+    final album = back && _trials > 0;
+    final badge = pending
+        ? '待定'
+        : back
+        ? '返回相册'
+        : passive
+        ? '无操作'
+        : '待删除';
+    final icon = pending
+        ? Icons.schedule_rounded
+        : back
+        ? Icons.grid_view_rounded
+        : passive
+        ? Icons.remove_circle_outline_rounded
+        : Icons.delete_outline_rounded;
+    final index = pending
+        ? _trials
+        : back || passive
+        ? 0
+        : count;
+    final t = undo ? 1 - progress : progress;
+    final first = undo && count > 0 ? index - 1 : index;
+    final fly = undo && count == 0 ? 0.0 : t;
+    final waiting = !_down && count == _examples.length - 1;
+    final photo = _deck[first];
+    final next = _deck[first + 1];
+    final depth = (1 - fly);
+    final dx = passive || back
+        ? 0.0
+        : undo
+        ? -105 * fly
+        : 0.0;
+    final dy = passive
+        ? progress * 32
+        : back || pending
+        ? progress * 265
+        : (undo ? -186 : -202) * fly;
+    final scale = passive
+        ? 1.0
+        : back || pending
+        ? 1 - .32 * fly
+        : undo
+        ? 1 - .78 * fly
+        : 1 - .87 * fly * fly;
+    return Stack(
+      clipBehavior: Clip.hardEdge,
+      alignment: Alignment.center,
+      children: [
+        if (back || done || waiting)
+          Positioned(
+            top: 78,
+            width: 260,
+            height: 292,
+            child: Opacity(
+              opacity: done || album ? 1 : progress,
+              child: Transform.scale(
+                scale: done || album ? 1 : .92 + .08 * progress,
+                child: DecoratedBox(
+                  decoration: _panel,
+                  child: Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: Column(
+                      children: [
+                        Text(
+                          back ? '示例相册' : '本轮标记完成',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            color: _text,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Expanded(
+                          child: GridView.count(
+                            primary: false,
+                            padding: EdgeInsets.zero,
+                            physics: const NeverScrollableScrollPhysics(),
+                            crossAxisCount: 3,
+                            mainAxisSpacing: 4,
+                            crossAxisSpacing: 4,
+                            children: [
+                              for (final id in _deck.take(9))
+                                _TravelPhoto(id, radius: 9),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        if (!done &&
+            !album &&
+            !back &&
+            !waiting &&
+            !passive &&
+            !(undo && count == 0))
+          Positioned(
+            key: ValueKey('tutorial-deck-$next'),
+            left: 81 + 16 * depth,
+            top: 80,
+            width: 228,
+            height: 292,
+            child: Transform.rotate(
+              angle: .105 * depth - .036 * fly,
+              child: _sampleCard(next),
+            ),
+          ),
+        if (!done && !album)
+          Positioned(
+            key: ValueKey('tutorial-deck-$photo'),
+            left: 81,
+            top: 80,
+            width: 228,
+            height: 292,
+            child: Transform.translate(
+              offset: Offset(dx, dy),
+              child: Transform.scale(
+                scale: scale,
+                child: Transform.rotate(
+                  angle: passive || back ? 0 : -.036 - .10 * fly,
+                  child: Opacity(
+                    opacity: undo || passive
+                        ? 1
+                        : ((1 - fly) * 4).clamp(0.0, 1.0),
+                    child: _sampleCard(photo),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        Positioned(
+          top: 4,
+          child: Transform.scale(
+            scale: 1 + .07 * (1 - (progress * 2 - 1).abs()),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              decoration: BoxDecoration(
+                color: _surface,
+                borderRadius: BorderRadius.circular(24),
+                boxShadow: _shadow,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    icon,
+                    color: pending
+                        ? const Color(0xff9967ea)
+                        : back || passive
+                        ? _blue
+                        : const Color(0xffdf7425),
+                    size: 21,
+                  ),
+                  const SizedBox(width: 7),
+                  Text(
+                    badge,
+                    style: TextStyle(
+                      color: _text,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 15,
+                    ),
+                  ),
+                  if (!back && !passive) ...[
+                    const SizedBox(width: 10),
+                    Text(
+                      '$count',
+                      key: const Key('tutorial-count'),
+                      style: TextStyle(
+                        color: _blue,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (!_practiced && _demo.value == 0 && _canPractice)
+          Positioned(
+            top: _down ? 178 : 138,
+            child: IgnorePointer(child: _guide(false, _down)),
+          ),
+        if (undo && count > 0)
+          Positioned(
+            left: 44,
+            top: 314,
+            child: IconButton.filled(
+              key: const Key('tutorial-undo'),
+              tooltip: '撤回上一步',
+              onPressed: () => _settle(1),
+              style: IconButton.styleFrom(
+                backgroundColor: _surface,
+                foregroundColor: _blue,
+                minimumSize: const Size.square(56),
+              ),
+              icon: const Icon(Icons.undo_rounded, size: 30),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _sampleCard(int id) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(25),
+      boxShadow: _shadow,
+    ),
+    child: Padding(
+      padding: const EdgeInsets.all(5),
+      child: _TravelPhoto(id, radius: 20),
+    ),
+  );
 
   Widget _guide(bool horizontal, bool down) {
     const glow = [Shadow(color: Colors.black38, blurRadius: 6)];
@@ -1462,12 +1822,8 @@ class _OnboardingScreenState extends State<OnboardingScreen>
           Icons.undo_rounded,
           const Color(0xff9871eb),
           '下滑可以做什么',
-          '当前设置 · ${widget.downAction == DownSwipeAction.none ? "不执行操作" : widget.downAction.label}',
-          () => _help(
-            '自定义下滑动作',
-            '打开「我的」里的「整理设置」，找到「下滑动作」。可选撤回上一步、标为待定、返回相册或不执行操作。开启待定后，首页左侧可查看各分类的待定照片。点「保留」会取消标记，点「加入待删除」会移入复核队列。关闭入口会保留已有标记。',
-            practice: true,
-          ),
+          '当前为${_savedDown == DownSwipeAction.none ? "无操作" : _savedDown.label} · 点此试用和设置',
+          () => _go(_Lesson.down),
         ),
         _row(
           Icons.favorite_border_rounded,
@@ -1528,12 +1884,8 @@ class _OnboardingScreenState extends State<OnboardingScreen>
       ),
     ],
   );
-  Future<void> _help(
-    String title,
-    String message, {
-    bool practice = false,
-  }) async {
-    final go = await showModalBottomSheet<bool>(
+  Future<void> _help(String title, String message) async {
+    await showModalBottomSheet<void>(
       context: context,
       backgroundColor: _surface,
       showDragHandle: true,
@@ -1563,21 +1915,20 @@ class _OnboardingScreenState extends State<OnboardingScreen>
               ),
               const SizedBox(height: 25),
               FilledButton(
-                onPressed: () => Navigator.pop(ctx, true),
+                onPressed: () => Navigator.pop(ctx),
                 style: FilledButton.styleFrom(
                   backgroundColor: _skyBlue,
                   foregroundColor: Colors.white,
                   shape: const StadiumBorder(),
                   minimumSize: const Size.fromHeight(50),
                 ),
-                child: Text(practice ? '试试当前设置' : '知道了'),
+                child: const Text('知道了'),
               ),
             ],
           ),
         ),
       ),
     );
-    if (mounted && go == true && practice) _go(_Lesson.down);
   }
 
   void _addOther() => setState(() {

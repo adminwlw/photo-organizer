@@ -1314,6 +1314,201 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  final practice = find.byKey(const Key('tutorial-practice'));
+  final continueLesson = find.byKey(const Key('onboarding-next'));
+  Future<void> beginPractice(
+    WidgetTester tester, {
+    Future<void> Function(DownSwipeAction)? save,
+  }) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OnboardingScreen(
+          downAction: DownSwipeAction.undo,
+          onSaveDownAction: save,
+          onDone: () async {},
+        ),
+      ),
+    );
+    await tapStep(tester, continueLesson);
+  }
+
+  testWidgets(
+    'tutorial slides both neighbors, recenters on cancellation and mirrors the filmstrip',
+    (tester) async {
+      await beginPractice(tester);
+      Finder card(int i) => find.byKey(ValueKey('tutorial-card-$i'));
+      double x(int i) => tester.getCenter(card(i)).dx;
+      final center = x(2), right = x(3), left = x(1);
+      final drag = await tester.startGesture(tester.getCenter(practice));
+      await drag.moveBy(const Offset(-103, 0));
+      await tester.pump();
+      expect(x(2), lessThan(center - 65));
+      expect(x(3), lessThan(right - 65));
+      expect(x(3) - x(2), closeTo(right - center, .1));
+      await drag.cancel();
+      await tester.pumpAndSettle();
+      expect(x(2), closeTo(center, .1));
+      final swipe = await tester.startGesture(tester.getCenter(practice));
+      await swipe.moveBy(const Offset(100, 0));
+      await tester.pump();
+      expect(x(1), greaterThan(left + 65));
+      await swipe.up();
+      await tester.pump(const Duration(milliseconds: 35));
+      expect(x(1), lessThan(center));
+      await tester.pumpAndSettle();
+      expect(x(1), closeTo(center, .1));
+      await tapStep(tester, find.byKey(const ValueKey('tutorial-thumb-4')));
+      expect(x(4), closeTo(center, .1));
+      await tester.drag(practice, const Offset(-150, 0));
+      await tester.pumpAndSettle();
+      expect(x(0), closeTo(center, .1));
+    },
+  );
+
+  testWidgets(
+    'tutorial counts consecutive swipes during the settling animation but not a cancelled one',
+    (tester) async {
+      await beginPractice(tester);
+      await tapStep(tester, continueLesson);
+      final drag = await tester.startGesture(tester.getCenter(practice));
+      await drag.moveBy(const Offset(0, -125));
+      await tester.pump();
+      await drag.cancel();
+      await tester.pumpAndSettle();
+      expect(find.text('0'), findsOneWidget);
+      for (int i = 0; i < 3; i++) {
+        await tester.drag(practice, const Offset(0, -110));
+        await tester.pump(const Duration(milliseconds: 45));
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('3'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'tutorial supports repeated marking, a full round, reset and matching consecutive undo',
+    (tester) async {
+      await beginPractice(tester);
+      await tapStep(tester, continueLesson);
+      String? count() =>
+          tester.widget<Text>(find.byKey(const Key('tutorial-count'))).data;
+      Future<void> swipe(double dy) async {
+        await tester.drag(practice, Offset(0, dy));
+        await tester.pumpAndSettle();
+      }
+
+      await swipe(108);
+      expect(count(), '0');
+      for (int i = 1; i <= 9; i++) {
+        await swipe(-125);
+        expect(count(), '$i');
+      }
+      expect(find.text('本轮标记完成'), findsOneWidget);
+      await tapStep(tester, find.text('再练一轮'));
+      expect(count(), '0');
+      for (int i = 0; i < 3; i++) {
+        await swipe(-125);
+      }
+      await tapStep(tester, continueLesson);
+      expect(count(), '3');
+      for (int i = 2; i >= 0; i--) {
+        await swipe(105);
+        expect(count(), '$i');
+      }
+      expect(find.textContaining('已全部撤回'), findsOneWidget);
+      await tapStep(tester, find.text('再试一次'));
+      expect(count(), '3');
+    },
+  );
+
+  testWidgets(
+    'tutorial tries all down actions but persists only the explicitly saved one',
+    (tester) async {
+      final saved = <DownSwipeAction>[];
+      await beginPractice(tester, save: (value) async => saved.add(value));
+      await tapStep(tester, continueLesson);
+      await tapStep(tester, continueLesson);
+      for (final action in [
+        DownSwipeAction.returnToAlbum,
+        DownSwipeAction.none,
+        DownSwipeAction.pending,
+      ]) {
+        await tapStep(
+          tester,
+          find.byKey(ValueKey('tutorial-down-${action.name}')),
+        );
+        await tester.drag(practice, const Offset(0, 125));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining(switch (action) {
+            DownSwipeAction.returnToAlbum => '已回到示例相册',
+            DownSwipeAction.none => '照片保持原位',
+            _ => '已加入待定',
+          }),
+          findsOneWidget,
+        );
+        expect(saved, isEmpty);
+      }
+      await tapStep(tester, find.byKey(const Key('tutorial-discard-setting')));
+      expect(saved, isEmpty);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('保存设置并继续'), findsNothing);
+      await tapStep(
+        tester,
+        find.byKey(const ValueKey('tutorial-down-pending')),
+      );
+      await tapStep(tester, find.text('保存设置并继续'));
+      expect(saved, [DownSwipeAction.pending]);
+      expect(find.text('模拟删除 2 项'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'tutorial settings shortcut returns to tips, handles reduced motion and a failed save',
+    (tester) async {
+      var attempts = 0;
+      await tester.binding.setSurfaceSize(const Size(320, 680));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData.dark(),
+          home: MediaQuery(
+            data: const MediaQueryData(
+              disableAnimations: true,
+              textScaler: TextScaler.linear(1.15),
+            ),
+            child: OnboardingScreen(
+              startInTips: true,
+              downAction: DownSwipeAction.none,
+              onSaveDownAction: (value) async {
+                expect(value, DownSwipeAction.pending);
+                if (++attempts == 1) throw StateError('storage busy');
+              },
+              onDone: () async => fail('no permission flow from tips'),
+            ),
+          ),
+        ),
+      );
+      await tapStep(tester, find.text('下滑可以做什么'));
+      await tapStep(
+        tester,
+        find.byKey(const ValueKey('tutorial-down-pending')),
+      );
+      await tapStep(tester, find.text('看演示'));
+      expect(find.textContaining('已加入待定'), findsOneWidget);
+      await tapStep(tester, find.text('保存设置'));
+      expect(find.textContaining('设置未保存'), findsOneWidget);
+      await tapStep(tester, find.text('保存设置'));
+      expect(attempts, 2);
+      expect(find.text('使用技巧'), findsOneWidget);
+      await tester.ensureVisible(find.text('下滑可以做什么'));
+      expect(find.textContaining('当前为待定'), findsOneWidget);
+    },
+  );
+
   testWidgets(
     'tutorial waits for gestures, models undo and only requests access at the end',
     (tester) async {

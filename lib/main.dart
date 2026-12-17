@@ -1587,6 +1587,7 @@ class _CleanerAppState extends State<CleanerApp> with WidgetsBindingObserver {
           if (!app.onboarded) {
             return OnboardingScreen(
               downAction: app.downAction,
+              onSaveDownAction: app.setDownAction,
               onDone: app.finishOnboarding,
               onDefer: () => app.finishOnboarding(requestAccess: false),
             );
@@ -1881,6 +1882,7 @@ class _HomeScreenState extends State<HomeScreen> {
           OnboardingScreen(
             startInTips: true,
             downAction: app.downAction,
+            onSaveDownAction: app.setDownAction,
             onDone: () async {
               if (mounted) Navigator.pop(context);
             },
@@ -2776,6 +2778,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 OnboardingScreen(
                   startInTips: true,
                   downAction: app.downAction,
+                  onSaveDownAction: app.setDownAction,
                   onDone: () async {
                     Navigator.pop(context);
                   },
@@ -9685,6 +9688,7 @@ class SettingsScreen extends StatelessWidget {
                       builder: (context) => OnboardingScreen(
                         startInTips: true,
                         downAction: app.downAction,
+                        onSaveDownAction: app.setDownAction,
                         onDone: () async {
                           Navigator.pop(context);
                         },
