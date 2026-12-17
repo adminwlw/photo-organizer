@@ -136,18 +136,6 @@ Future<_ResumeData> _resumeFor(CleanerState app) async {
   );
 }
 
-Future<List<MediaRecord>> _firstSimilar(
-  CleanerState app,
-  Future<SimilarPhotoStatus> pending,
-) async {
-  final status = await pending;
-  if (!status.hasAnalysis || status.groupCount == 0) return [];
-  return (await app.media.cachedSimilarPhotos(app.store))?.firstOrNull?.items
-          .take(3)
-          .toList() ??
-      [];
-}
-
 class _SkyMark extends StatelessWidget {
   const _SkyMark({super.key});
   @override

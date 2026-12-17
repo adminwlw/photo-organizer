@@ -342,6 +342,31 @@ class AppStore {
       }, conflictAlgorithm: ConflictAlgorithm.replace)
       .then((_) {});
 
+  // Keep user decisions separate from disposable analysis snapshots.
+  static const _ignorePrefix = 'similar-ignore:';
+
+  Future<Set<String>> ignoredSimilarGroups() async {
+    final rows = await db.query(
+      'app_settings',
+      columns: ['key'],
+      where: 'key GLOB ?',
+      whereArgs: ['$_ignorePrefix*'],
+    );
+    return {
+      for (final row in rows)
+        (row['key'] as String).substring(_ignorePrefix.length),
+    };
+  }
+
+  Future<void> setSimilarIgnored(String signature, bool ignored) async {
+    final key = '$_ignorePrefix$signature';
+    if (ignored) {
+      await setSetting(key, '1');
+    } else {
+      await db.delete('app_settings', where: 'key = ?', whereArgs: [key]);
+    }
+  }
+
   String _similarityGroupSettingKey(int algorithmVersion, int maxDistance) =>
       'similarity_groups:$algorithmVersion:$maxDistance';
 
@@ -881,8 +906,8 @@ class AppStore {
     }
     await txn.delete(
       'app_settings',
-      where: 'key LIKE ?',
-      whereArgs: ['last_action_at:%'],
+      where: 'key LIKE ? OR key GLOB ?',
+      whereArgs: ['last_action_at:%', '$_ignorePrefix*'],
     );
   });
 }

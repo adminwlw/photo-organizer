@@ -268,6 +268,18 @@ class FakeAppStore extends AppStore {
   FakeAppStore(super.db, {this.queueCount = 0});
 
   final int queueCount;
+  final ignoredGroups = <String>{};
+  @override
+  Future<Set<String>> ignoredSimilarGroups() async => Set.of(ignoredGroups);
+  @override
+  Future<void> setSimilarIgnored(String signature, bool ignored) async {
+    if (ignored) {
+      ignoredGroups.add(signature);
+    } else {
+      ignoredGroups.remove(signature);
+    }
+  }
+
   @override
   Future<void> markBatch(List<MediaRecord> items) async {
     for (final item in items) {
@@ -965,6 +977,44 @@ class VideoGalleryMedia extends FakeMediaRepository {
     for (final id in ids)
       id: (450 - 10 * int.parse(id.substring(1))) * 1024 * 1024,
   };
+}
+
+class SimilarReviewStore extends ScopeAppStore {
+  SimilarReviewStore(super.db);
+  final waiting = <String>{};
+  @override
+  Future<List<Map<String, Object?>>> queue() async => [
+    for (final id in waiting) {'media_id': id, 'status': 'queued'},
+  ];
+  @override
+  Future<ActionSnapshot?> act(
+    Scope scope,
+    MediaRecord item,
+    ReviewAction action,
+  ) async {
+    if (action == ReviewAction.delete) waiting.add(item.id);
+    return super.act(scope, item, action);
+  }
+
+  @override
+  Future<void> removeFromQueue(String id) async {
+    waiting.remove(id);
+  }
+
+  @override
+  Future<void> undo(ActionSnapshot snapshot) async {
+    waiting.remove(snapshot.mediaId);
+    await super.undo(snapshot);
+  }
+}
+
+class SeveralSimilarGroups extends SimilarMediaRepository {
+  @override
+  Future<List<SimilarPhotoGroup>?> cachedSimilarPhotos(AppStore store) async =>
+      const [
+        SimilarPhotoGroup([photo, nextPhoto, thirdPhoto]),
+        SimilarPhotoGroup([fourthPhoto, fifthPhoto]),
+      ];
 }
 
 void main() {
@@ -3303,6 +3353,179 @@ void main() {
 
     expect(grid.controller!.offset, closeTo(offsetBeforeCancel, 0.1));
   });
+
+  testWidgets('direct ignore, undo and restore without changing the library', (
+    tester,
+  ) async {
+    final store = SimilarReviewStore(database);
+    final app = CleanerState(store, SimilarMediaRepository());
+    await tester.pumpWidget(MaterialApp(home: SimilarPhotosScreen(app)));
+    await tester.pumpAndSettle();
+    expect(find.text('忽略此组'), findsOneWidget);
+    await tester.tap(find.text('忽略此组'));
+    await tester.pumpAndSettle();
+    expect(find.text('相似照片已整理完'), findsOneWidget);
+    expect(find.byKey(const ValueKey('similar-photo')), findsNothing);
+    expect(store.ignoredGroups, hasLength(1));
+    await tester.tap(find.text('撤销'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('similar-photo')), findsOneWidget);
+    expect(store.ignoredGroups, isEmpty);
+    await tester.tap(find.text('忽略此组'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('similar-ignored')));
+    await tester.pumpAndSettle();
+    expect(find.text('已忽略分组'), findsOneWidget);
+    await tester.tap(find.text('恢复'));
+    await tester.pumpAndSettle();
+    expect(store.ignoredGroups, isEmpty);
+    expect(store.waiting, isEmpty);
+    expect(store.actions, isEmpty);
+    expect(find.text('第 1 组 · 2 张'), findsOneWidget);
+  });
+
+  testWidgets(
+    'a pair closes after a swipe, protects its last photo and reopens after restore',
+    (tester) async {
+      final store = SimilarReviewStore(database);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SimilarPhotosScreen(
+            CleanerState(store, SimilarMediaRepository()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('similar-photo')));
+      await tester.pumpAndSettle();
+      final surface = find.byKey(const Key('review-gesture'));
+      await tester.drag(surface, const Offset(0, -260));
+      await tester.pumpAndSettle();
+      expect(store.waiting, {photo.id});
+      expect(find.text('返回分组'), findsOneWidget);
+      await tester.drag(surface, const Offset(0, -260));
+      await tester.pumpAndSettle();
+      expect(store.waiting, {photo.id});
+      await tester.tap(find.byKey(const Key('undo-control')));
+      await tester.pumpAndSettle();
+      expect(store.waiting, isEmpty);
+      await tester.tap(find.byKey(const Key('sky-mark-delete')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('返回分组'));
+      await tester.pumpAndSettle();
+      expect(find.text('相似照片已整理完'), findsOneWidget);
+      expect(find.text('待删除 1 张'), findsOneWidget);
+      await tester.tap(find.text('查看待删除'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('queue-select-photo')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('queue-restore-selected')));
+      await tester.pumpAndSettle();
+      expect(store.waiting, isEmpty);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('第 1 组 · 2 张'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'queue updates only outstanding members, animated removal and undo retain other cards',
+    (tester) async {
+      final store = SimilarReviewStore(database);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SimilarPhotosScreen(
+            CleanerState(store, SeveralSimilarGroups()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('similar-select-photo')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('similar-queue-photo')));
+      await tester.pumpAndSettle();
+      expect(store.waiting, {photo.id});
+      expect(find.byKey(const ValueKey('similar-photo')), findsNothing);
+      expect(find.text('第 1 组 · 2 张'), findsOneWidget);
+      final nextThumb = find.descendant(
+        of: find.byKey(const ValueKey('similar-fourth-photo')),
+        matching: find.byType(MediaThumb),
+      );
+      final before = tester.state(nextThumb);
+      await tester.tap(find.byKey(const ValueKey('ignore-photo')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('similar-next-photo')), findsNothing);
+      expect(tester.state(nextThumb), same(before));
+      expect(
+        find.byKey(const ValueKey('similar-fourth-photo')),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('撤销'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('similar-next-photo')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('similar-select-next-photo')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('similar-select-third-photo')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('本组至少保留 1 张'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('similar-queue-next-photo')));
+      await tester.pumpAndSettle();
+      expect(store.waiting, {photo.id, nextPhoto.id});
+      expect(find.byKey(const ValueKey('similar-next-photo')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('similar-fourth-photo')),
+        findsOneWidget,
+      );
+    },
+  );
+
+  for (final left in [true, false]) {
+    testWidgets(
+      'preview returns from the ${left ? "left" : "right"} edge only on an intentional swipe',
+      (tester) async {
+        final store = SimilarReviewStore(database);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: SimilarPhotosScreen(
+              CleanerState(store, SimilarMediaRepository()),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('similar-photo')));
+        await tester.pumpAndSettle();
+        final rect = tester.getRect(find.byKey(const Key('review-gesture')));
+        final origin = Offset(left ? 10 : rect.width - 10, rect.center.dy);
+        final sign = left ? 1.0 : -1.0;
+        await tester.dragFrom(origin, Offset(sign * 25, 0));
+        await tester.pumpAndSettle();
+        expect(find.byType(ReviewScreen), findsOneWidget);
+        await tester.dragFrom(
+          Offset(rect.width - 40, rect.center.dy),
+          const Offset(-160, 0),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('review-media-next-photo')),
+          findsOneWidget,
+        );
+        final gesture = await tester.startGesture(origin);
+        await gesture.moveBy(Offset(sign * 180, 0));
+        await tester.pump();
+        final slide = tester.widget<FractionalTranslation>(
+          find.byKey(const Key('preview-route-slide')),
+        );
+        expect(slide.translation.dx * sign, greaterThan(.10));
+        await gesture.up();
+        await tester.pumpAndSettle();
+        expect(find.byType(ReviewScreen), findsNothing);
+        expect(find.byType(SimilarPhotosScreen), findsOneWidget);
+        expect(store.actions, isEmpty);
+      },
+    );
+  }
 
   testWidgets('similar photo groups open the existing review screen', (
     tester,

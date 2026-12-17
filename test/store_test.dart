@@ -196,6 +196,59 @@ void main() {
     expect(await store.isFavorite(a.id), isTrue);
   });
 
+  test('similarity summary, cover and ignored sets survive queue changes and reanalysis', () async {
+    final store = await AppStore.open(path: inMemoryDatabasePath);
+    addTearDown(store.close);
+    final photos = [
+      for (var i = 0; i < 3; i++)
+        MediaRecord(
+          id: 'photo-$i',
+          takenAt: 3 - i,
+          month: '2026-10',
+          type: 1,
+          duration: 0,
+          screenshot: false,
+          selfie: false,
+          live: false,
+        ),
+    ];
+    await store.upsertMediaPage(photos, 1);
+    final media = MediaRepository();
+    Future<void> save(List<String> ids) => store.replaceSimilarityGroups(
+      [ids],
+      algorithmVersion: similarityAlgorithmVersion,
+      maxDistance: similarityMaxDistance,
+    );
+    final ids = photos.map((p) => p.id).toList();
+    await save(ids);
+    await store.markBatch([photos.first]);
+    final status = await media.cachedSimilarPhotoStatus(store);
+    expect(status.photoCount, 2);
+    expect(status.cover.map((m) => m.id), ids.skip(1));
+    await store.markBatch([photos[1]]);
+    final done = await media.cachedSimilarPhotoStatus(store);
+    expect(done.groupCount, 0);
+    expect(done.hasGroups, true);
+    expect(done.cover, isEmpty);
+    await store.removeFromQueue(ids[1]);
+    expect(await media.cachedSimilarPhotoCount(store), 2);
+    final key = SimilarPhotoGroup(photos.sublist(1)).signature;
+    await store.setSimilarIgnored(key, true);
+    expect(await media.cachedSimilarPhotoCount(store), 0);
+    await store.clearSimilarityAnalysis();
+    await save(ids.reversed.toList());
+    expect(await media.cachedSimilarPhotoCount(store), 0);
+    expect(await store.ignoredSimilarGroups(), {key});
+    await store.removeFromQueue(ids.first);
+    expect(await media.cachedSimilarPhotoCount(store), 3);
+    await save(ids.sublist(1));
+    expect((await media.cachedSimilarPhotoStatus(store)).groupCount, 0);
+    await store.setSimilarIgnored(key, false);
+    expect(await media.cachedSimilarPhotoCount(store), 2);
+    expect(await store.queue(), isEmpty);
+    expect(await store.count(Scope.all), 3);
+  });
+
   test('cached similar count never hashes uncached photos', () async {
     final store = await AppStore.open(path: inMemoryDatabasePath);
     addTearDown(store.close);

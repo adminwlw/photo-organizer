@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
@@ -213,9 +214,73 @@ class MediaStorageSummary {
 }
 
 class SimilarPhotoGroup {
-  const SimilarPhotoGroup(this.items);
+  const SimilarPhotoGroup(this.items, [this._sourceId]);
 
   final List<MediaRecord> items;
+  final String? _sourceId;
+  String get sourceId => _sourceId ?? items.first.id;
+
+  // Compare the exact set of members regardless of scan order or keeper.
+  String get signature =>
+      jsonEncode(items.map((item) => item.id).toList()..sort());
+}
+
+// All screens project the same analysis. Queuing never destroys a match.
+class SimilarPhotoReview {
+  final visible = <SimilarPhotoGroup>[];
+  final ignored = <SimilarPhotoGroup>[];
+  int completed = 0;
+  int queued = 0;
+  int get photoCount =>
+      visible.fold(0, (sum, group) => sum + group.items.length);
+
+  SimilarPhotoReview(
+    List<SimilarPhotoGroup> source,
+    Set<String> queuedIds,
+    Set<String> ignoredKeys, {
+    Set<String> removed = const {},
+  }) {
+    for (final group in source) {
+      final available = <MediaRecord>[];
+      for (final item in group.items) {
+        if (removed.contains(item.id)) continue;
+        if (queuedIds.contains(item.id)) {
+          queued++;
+        } else {
+          available.add(item);
+        }
+      }
+      if (available.length < 2) {
+        completed++;
+        continue;
+      }
+      final current = available.length == group.items.length
+          ? group
+          : SimilarPhotoGroup(available, group.sourceId);
+      if (ignoredKeys.isNotEmpty && ignoredKeys.contains(current.signature)) {
+        ignored.add(current);
+      } else {
+        visible.add(current);
+      }
+    }
+  }
+
+  static Future<SimilarPhotoReview> load(
+    AppStore store,
+    List<SimilarPhotoGroup> source, {
+    Set<String> removed = const {},
+  }) async {
+    final (queue, ignored) = await (
+      store.queue(),
+      store.ignoredSimilarGroups(),
+    ).wait;
+    return SimilarPhotoReview(
+      source,
+      {for (final row in queue) row['media_id'] as String},
+      ignored,
+      removed: removed,
+    );
+  }
 }
 
 class SimilarPhotoStatus {
@@ -225,6 +290,8 @@ class SimilarPhotoStatus {
     required this.photoCount,
     required this.needsUpdate,
     required this.generatedAt,
+    this.hasGroups = false,
+    this.cover = const [],
   });
 
   final bool hasAnalysis;
@@ -232,6 +299,8 @@ class SimilarPhotoStatus {
   final int photoCount;
   final bool needsUpdate;
   final int? generatedAt;
+  final bool hasGroups;
+  final List<MediaRecord> cover;
 }
 
 int photoHashDistance(String left, String right) {
@@ -817,18 +886,20 @@ class MediaRepository {
       algorithmVersion: similarityAlgorithmVersion,
       maxDistance: similarityMaxDistance,
     );
-    if (cachedGroups != null) {
-      return cachedGroups.fold<int>(0, (total, group) => total + group.length);
-    }
     final photos = await store.photoRecords();
-    final hashes = await store.similarityHashes(
-      algorithmVersion: similarityAlgorithmVersion,
-    );
-    final cachedHashes = {
-      for (final photo in photos) photo.id: ?hashes[photo.id],
-    };
-    return (await _groupSimilarPhotoHashesReliably(cachedHashes))
-        .fold<int>(0, (total, group) => total + group.length);
+    var matches = cachedGroups;
+    if (matches == null) {
+      final hashes = await store.similarityHashes(
+        algorithmVersion: similarityAlgorithmVersion,
+      );
+      matches = await _groupSimilarPhotoHashesReliably({
+        for (final photo in photos) photo.id: ?hashes[photo.id],
+      });
+    }
+    return (await SimilarPhotoReview.load(
+      store,
+      _similarPhotoGroups(photos, matches),
+    )).photoCount;
   }
 
   Future<SimilarPhotoStatus> cachedSimilarPhotoStatus(AppStore store) async {
@@ -849,10 +920,16 @@ class MediaRepository {
     final hashes = await store.similarityHashes(
       algorithmVersion: similarityAlgorithmVersion,
     );
+    final review = await SimilarPhotoReview.load(
+      store,
+      _similarPhotoGroups(photos, groups),
+    );
     return SimilarPhotoStatus(
       hasAnalysis: true,
-      groupCount: groups.length,
-      photoCount: groups.fold<int>(0, (total, group) => total + group.length),
+      hasGroups: groups.isNotEmpty,
+      groupCount: review.visible.length,
+      photoCount: review.photoCount,
+      cover: review.visible.firstOrNull?.items.take(3).toList() ?? const [],
       needsUpdate: hashes.length < photos.length,
       generatedAt: await cachedSimilarityGeneratedAt(store),
     );

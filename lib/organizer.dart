@@ -699,7 +699,7 @@ class _SpecialMediaState extends State<_SpecialMedia> {
     final before = selected.toSet();
     await Navigator.push(
       context,
-      MaterialPageRoute(
+      _PreviewRoute(
         builder: (_) => ReviewScreen(
           widget.app,
           widget.scope,
