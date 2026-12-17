@@ -13,6 +13,7 @@ class _CompareScreenState extends State<_CompareScreen> {
   final left = TransformationController(), right = TransformationController();
   bool linked = true, syncing = false;
   late int a, b;
+  final Map<String, int> fileSizes = {};
   bool changeLeft = true;
   @override
   void initState() {
@@ -20,8 +21,16 @@ class _CompareScreenState extends State<_CompareScreen> {
     b = widget.items.indexWhere((item) => item.id == widget.keeper.id);
     if (b < 0) b = 0;
     a = b == 0 ? 1 : 0;
+    unawaited(_measure());
     left.addListener(() => _copy(left, right));
     right.addListener(() => _copy(right, left));
+  }
+
+  Future<void> _measure() async {
+    final values = await widget.app.media.mediaSizes(
+      widget.items.map((e) => e.id),
+    );
+    if (mounted) setState(() => fileSizes.addAll(values));
   }
 
   void _copy(TransformationController src, TransformationController dest) {
@@ -77,17 +86,49 @@ class _CompareScreenState extends State<_CompareScreen> {
             ),
           ),
           const SizedBox(height: 8),
-          Text(
-            item.width > 0
-                ? '${item.width} × ${item.height}'
-                : _formatMediaDate(item.takenAt),
-            maxLines: 1,
-            style: TextStyle(fontSize: 12, color: _muted(context)),
+          Row(
+            children: [
+              Expanded(
+                child: FittedBox(
+                  alignment: Alignment.centerLeft,
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    item.takenAt > 0
+                        ? _formatMediaDateTime(item.takenAt).split(' ').last
+                        : '时间未知',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: _ink(context),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    (fileSizes[item.id] ?? 0) > 0
+                        ? _formatResultBytes(fileSizes[item.id]!)
+                        : item.width > 0
+                        ? '${item.width} × ${item.height}'
+                        : '大小未知',
+                    style: TextStyle(fontSize: 12, color: _muted(context)),
+                  ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 6),
           FilledButton.tonalIcon(
             key: ValueKey('keep-${item.id}'),
             style: FilledButton.styleFrom(
+              shape: const StadiumBorder(),
+              foregroundColor: _accent(context),
+              backgroundColor: _night(context)
+                  ? const Color(0xff223759)
+                  : const Color(0xffe6efff),
               minimumSize: const Size.fromHeight(44),
               padding: const EdgeInsets.symmetric(horizontal: 6),
             ),
@@ -102,11 +143,7 @@ class _CompareScreenState extends State<_CompareScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('双图对比'),
-      centerTitle: true,
-      foregroundColor: _ink(context),
-    ),
+    appBar: const _UnifiedAppBar(title: '双图对比'),
     body: SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -539,9 +576,8 @@ class _SpecialMediaState extends State<_SpecialMedia> {
   Widget build(BuildContext context) {
     final list = _visible();
     return Scaffold(
-      appBar: AppBar(
-        title: Text(videos ? '视频' : '截图'),
-        foregroundColor: _ink(context),
+      appBar: _UnifiedAppBar(
+        title: videos ? '视频' : '截图',
         actions: [
           if (videos)
             PopupMenuButton<String>(
@@ -567,36 +603,53 @@ class _SpecialMediaState extends State<_SpecialMedia> {
       body: SafeArea(
         child: Column(
           children: [
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-              child: Row(
-                spacing: 8,
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                alignment: WrapAlignment.center,
                 children: [
                   for (final n
                       in videos ? [0, 100, 500, 1024] : [0, 30, 90, 365])
-                    ChoiceChip(
-                      showCheckmark: false,
-                      label: Text(
-                        n == 0
-                            ? '全部'
-                            : videos
-                            ? n == 1024
-                                  ? '≥ 1 GB'
-                                  : '≥ $n MB'
-                            : '早于 $n 天',
+                    Material(
+                      color: (videos ? minimum : cutoff) == n
+                          ? _skyBlue
+                          : _card(context),
+                      shape: const StadiumBorder(),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: busy || measuring
+                            ? null
+                            : () => setState(() {
+                                if (videos) {
+                                  minimum = n;
+                                } else {
+                                  cutoff = n;
+                                }
+                                selected.clear();
+                              }),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 10,
+                          ),
+                          child: Text(
+                            n == 0
+                                ? '全部'
+                                : videos
+                                ? (n == 1024 ? '≥1 GB' : '≥$n MB')
+                                : '早于 $n 天',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                              color: (videos ? minimum : cutoff) == n
+                                  ? Colors.white
+                                  : _muted(context),
+                            ),
+                          ),
+                        ),
                       ),
-                      selected: (videos ? minimum : cutoff) == n,
-                      onSelected: busy || measuring
-                          ? null
-                          : (_) => setState(() {
-                              if (videos) {
-                                minimum = n;
-                              } else {
-                                cutoff = n;
-                              }
-                              selected.clear();
-                            }),
                     ),
                 ],
               ),
@@ -607,12 +660,19 @@ class _SpecialMediaState extends State<_SpecialMedia> {
                 children: [
                   Expanded(
                     child: Text(
-                      measuring ? '正在读取文件大小…' : '共 ${list.length} 项',
+                      measuring
+                          ? '正在读取文件大小…'
+                          : '共 ${list.length} 项${videos ? _sizeSuffix(list.map((item) => item.id), sizes) : ""}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: _muted(context)),
                     ),
                   ),
                   if (widget.app.protectFavorites)
-                    const Text('批量跳过收藏', style: TextStyle(fontSize: 12)),
+                    Text(
+                      '跳过收藏',
+                      style: TextStyle(color: _accent(context), fontSize: 12),
+                    ),
                 ],
               ),
             ),

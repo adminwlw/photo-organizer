@@ -131,6 +131,10 @@ class MediaCounts {
   final int live;
 }
 
+class ExpiredReviewAction implements Exception {
+  const ExpiredReviewAction();
+}
+
 class ActionSnapshot {
   const ActionSnapshot(
     this.mediaId,
@@ -138,8 +142,10 @@ class ActionSnapshot {
     this.queue,
     this.kept,
     this.pending,
-    this.anchor,
-  );
+    this.anchor, {
+    this.queuedAt,
+  });
+  final int? queuedAt;
   final String mediaId;
   final String scopeKey;
   final Map<String, Object?>? queue;
@@ -151,6 +157,21 @@ class ActionSnapshot {
 class AppStore {
   AppStore(this.db);
   final Database db;
+  int _lastQueueMark = 0;
+  int _nextQueueMark() {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    return _lastQueueMark = now > _lastQueueMark ? now : _lastQueueMark + 1;
+  }
+
+  // An absent cache row alone is not proof of deletion (e.g. limited access).
+  Future<void> discardMissingMark(String id, int markedAt) async {
+    await db.rawDelete(
+      """DELETE FROM delete_queue WHERE media_id = ?
+      AND marked_at = ? AND NOT EXISTS
+      (SELECT 1 FROM media_cache WHERE id = ?)""",
+      [id, markedAt, id],
+    );
+  }
 
   static Future<AppStore> open({String? path}) async {
     final base = path == null ? await getDatabasesPath() : null;
@@ -432,7 +453,7 @@ class AppStore {
   // Batch selection is not a new browsing position. Keep the existing anchor.
   Future<void> markBatch(List<MediaRecord> items) async {
     if (items.isEmpty) return;
-    final now = DateTime.now().millisecondsSinceEpoch;
+    final now = _nextQueueMark();
     await db.transaction((txn) async {
       final batch = txn.batch();
       for (final item in items) {
@@ -688,6 +709,7 @@ class AppStore {
         where: 'scope_key = ?',
         whereArgs: [scope.key],
       );
+      final now = _nextQueueMark();
       final snapshot = ActionSnapshot(
         media.id,
         scope.key,
@@ -695,8 +717,8 @@ class AppStore {
         kept.isEmpty ? null : kept.first,
         pending,
         anchor.isEmpty ? null : anchor.first,
+        queuedAt: action == ReviewAction.delete ? now : null,
       );
-      final now = DateTime.now().millisecondsSinceEpoch;
       if (action == ReviewAction.delete) {
         await txn.delete(
           'media_review',
@@ -708,11 +730,12 @@ class AppStore {
           where: 'media_id = ?',
           whereArgs: [media.id],
         );
+        if (queue.isNotEmpty) throw const ExpiredReviewAction();
         await txn.insert('delete_queue', {
           'media_id': media.id,
           'marked_at': now,
           'status': 'queued',
-        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+        });
       } else if (action == ReviewAction.restore) {
         await txn.delete(
           'scope_decision',
@@ -766,6 +789,16 @@ class AppStore {
   }
 
   Future<void> undo(ActionSnapshot snapshot) => db.transaction((txn) async {
+    // Only the pending mark made by this exact action can be undone.
+    if (snapshot.queuedAt != null) {
+      final match = await txn.query(
+        'delete_queue',
+        columns: ['media_id'],
+        where: "media_id = ? AND marked_at = ? AND status = 'queued'",
+        whereArgs: [snapshot.mediaId, snapshot.queuedAt],
+      );
+      if (match.isEmpty) throw const ExpiredReviewAction();
+    }
     await txn.delete(
       'delete_queue',
       where: 'media_id = ?',
@@ -824,6 +857,19 @@ class AppStore {
   Future<void> removeFromQueue(String id) => db
       .delete('delete_queue', where: 'media_id = ?', whereArgs: [id])
       .then((_) {});
+
+  // Only for a positive system deletion result. A normal "keep" or an
+  // interrupted request must leave the library index and its anchors intact.
+  Future<void> confirmRemoval(String id) => db.transaction((txn) async {
+    await txn.delete('delete_queue', where: 'media_id = ?', whereArgs: [id]);
+    await txn.delete('media_cache', where: 'id = ?', whereArgs: [id]);
+    await txn.delete(
+      'scope_progress',
+      where: 'anchor_media_id = ?',
+      whereArgs: [id],
+    );
+    await txn.delete('scope_decision', where: 'media_id = ?', whereArgs: [id]);
+  });
 
   Future<void> setQueueStatus(String id, String status, {String? error}) => db
       .update(

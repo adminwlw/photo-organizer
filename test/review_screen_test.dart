@@ -700,6 +700,49 @@ class DeletingMediaRepository extends FakeMediaRepository {
   }
 }
 
+class ChangingAccessMedia extends DeletingMediaRepository {
+  final unavailable = <String>{};
+  PermissionState access = PermissionState.authorized;
+  @override
+  Future<PermissionState> permission() async => access;
+  @override
+  Future<AssetEntity?> get(String id) async {
+    if (unavailable.contains(id) || deletedIds.contains(id)) return null;
+    return super.get(id);
+  }
+}
+
+class PendingReviewStore extends QueueAppStore {
+  PendingReviewStore(Database db) : super(db, []);
+  int revision = 0;
+  @override
+  Future<ActionSnapshot?> act(
+    Scope scope,
+    MediaRecord media,
+    ReviewAction action,
+  ) async {
+    ids.add(media.id);
+    return ActionSnapshot(
+      media.id,
+      scope.key,
+      null,
+      null,
+      const [],
+      null,
+      queuedAt: ++revision,
+    );
+  }
+
+  @override
+  Future<List<Map<String, Object?>>> queue() async => [
+    for (final id in ids)
+      {'media_id': id, 'status': 'queued', 'marked_at': revision},
+  ];
+  @override
+  Future<void> undo(ActionSnapshot snapshot) async =>
+      ids.remove(snapshot.mediaId);
+}
+
 class AlbumDetailMediaRepository extends FakeMediaRepository {
   final records = <MediaRecord>[photo, livePhoto];
 
@@ -832,10 +875,180 @@ void main() {
   setUpAll(() async {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
-    database = await databaseFactory.openDatabase(inMemoryDatabasePath);
+    database = await databaseFactory.openDatabase(
+      inMemoryDatabasePath,
+      options: OpenDatabaseOptions(singleInstance: false),
+    );
   });
 
   tearDownAll(() => database.close());
+  testWidgets(
+    'Huawei font scale keeps short month, day grid and recap usable',
+    (tester) async {
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+      tester.view.devicePixelRatio = 2;
+      tester.view.physicalSize = const Size(720, 1600);
+      final app = CleanerState(ScopeAppStore(database), AlbumsMediaRepository())
+        ..months = [('2026-12', 1), ('2026-10', 2)];
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(1.15)),
+            child: child!,
+          ),
+          home: HomeScreen(app),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('按月整理'));
+      await tester.pumpAndSettle();
+      expect(find.text('26年12月'), findsOneWidget);
+      final date = tester.renderObject<RenderBox>(find.text('26年12月'));
+      final visibleWidth =
+          date.localToGlobal(date.size.topRight(Offset.zero)).dx -
+          date.localToGlobal(Offset.zero).dx;
+      expect(visibleWidth, inInclusiveRange(60.0, 95.01));
+      await tester.tap(find.text('26年10月'));
+      await tester.pumpAndSettle();
+      expect(find.text('1月1日'), findsOneWidget);
+      final tile = find.byKey(const ValueKey('scope-media-photo'));
+      final origin = tester.getTopLeft(tile);
+      await tester.tap(find.text('选择'));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(tile), origin);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(tile), origin);
+      await tester.tap(find.byTooltip('本月回顾'));
+      await tester.pumpAndSettle();
+      expect(find.text('本月共计'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  test(
+    'a consumed or superseded mark cannot be undone, a pending one can',
+    () async {
+      final store = await AppStore.open(path: inMemoryDatabasePath);
+      addTearDown(store.close);
+      await store.upsertMediaPage([photo, nextPhoto], 1);
+      final first = (await store.act(Scope.all, photo, ReviewAction.delete))!;
+      await store.undo(first);
+      expect(await store.queue(), isEmpty);
+      final second = (await store.act(Scope.all, photo, ReviewAction.delete))!;
+      await expectLater(store.undo(first), throwsA(isA<ExpiredReviewAction>()));
+      expect((await store.queue()).single['media_id'], photo.id);
+      await store.confirmRemoval(photo.id);
+      await expectLater(
+        store.undo(second),
+        throwsA(isA<ExpiredReviewAction>()),
+      );
+      expect(await store.queue(), isEmpty);
+      expect((await store.at(Scope.all, 0))!.id, nextPhoto.id);
+    },
+  );
+
+  test(
+    'repair stale queue only with full access and a missing index row',
+    () async {
+      final store = await AppStore.open(path: inMemoryDatabasePath);
+      addTearDown(store.close);
+      final media = ChangingAccessMedia()..access = PermissionState.limited;
+      media.unavailable.addAll([photo.id, nextPhoto.id]);
+      await store.upsertMediaPage([photo, nextPhoto], 1);
+      await store.markBatch([photo, nextPhoto]);
+      await store.upsertMediaPage([nextPhoto], 2);
+      await store.finishScan(2);
+      await media.reconcileMissingMarks(store);
+      expect(await store.queue(), hasLength(2));
+      media.access = PermissionState.authorized;
+      await media.reconcileMissingMarks(store);
+      expect((await store.queue()).single['media_id'], nextPhoto.id);
+      expect(media.deletedIds, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'mark, undo, mark again, confirm deletion and return cannot revive stale preview',
+    (tester) async {
+      final store = PendingReviewStore(database);
+      final media = ChangingAccessMedia();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ReviewScreen(
+            CleanerState(store, media),
+            Scope.all,
+            source: const [photo, nextPhoto, thirdPhoto],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> press(Finder target) async {
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      final mark = find.byKey(const Key('sky-mark-delete'));
+      final undo = find.byKey(const Key('undo-control'));
+      await press(mark);
+      expect(store.ids, [photo.id]);
+      await press(undo);
+      expect(store.ids, isEmpty);
+      expect(find.byKey(const ValueKey('review-media-photo')), findsOneWidget);
+      await press(mark);
+      await press(find.byTooltip('待删除队列'));
+      await press(find.byKey(const ValueKey('queue-select-photo')));
+      await press(find.text('删除 1 项'));
+      await press(find.text('继续删除'));
+      await press(find.text('知道了'));
+      expect(media.deletedIds, [photo.id]);
+      expect(store.ids, isEmpty);
+      expect(find.byKey(const Key('queue-delete-selected')), findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(tester.widget<IconButton>(undo).onPressed, isNull);
+      expect(
+        find.byKey(const ValueKey('review-media-next-photo')),
+        findsOneWidget,
+      );
+      await press(mark);
+      expect(store.ids, [nextPhoto.id]);
+      expect(media.deletedIds, [photo.id]);
+    },
+  );
+
+  testWidgets(
+    '14 marks with an unavailable item only select the 13 readable items',
+    (tester) async {
+      final store = QueueAppStore(database, List.generate(14, (i) => 'id-$i'));
+      final media = ChangingAccessMedia()..unavailable.add('id-0');
+      await tester.pumpWidget(
+        MaterialApp(home: QueueScreen(CleanerState(store, media))),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('1 项暂不可读，已跳过'), findsOneWidget);
+      expect(find.byKey(const ValueKey('queue-item-id-0')), findsNothing);
+      await tester.tap(find.text('全选'));
+      await tester.pumpAndSettle();
+      expect(find.text('删除 13 项'), findsOneWidget);
+      await tester.tap(find.text('删除 13 项'));
+      await tester.pumpAndSettle();
+      expect(find.text('删除 13 项？'), findsOneWidget);
+      await tester.tap(find.text('返回复核'));
+      await tester.pumpAndSettle();
+      expect(media.deletedIds, isEmpty);
+      expect(store.ids, hasLength(14));
+      media.unavailable.clear();
+      await tester.tap(find.text('重试'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('queue-item-id-0')), findsOneWidget);
+      expect(find.text('删除 13 项'), findsOneWidget);
+    },
+  );
 
   testWidgets('bulk marking skips favorites and does not remove originals', (
     tester,
@@ -883,6 +1096,12 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('keep-next-photo')));
     await tester.pumpAndSettle();
     expect(find.text('锁定保留'), findsOneWidget);
+    expect(store.actedMediaIds, isEmpty);
+    expect(find.byKey(const ValueKey('similar-queue-photo')), findsNothing);
+    expect(find.text('选择其余 1 张'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('similar-select-rest-photo')));
+    await tester.pumpAndSettle();
+    expect(find.text('已选择 1 张 · 2.0 MB'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('similar-queue-photo')));
     await tester.pumpAndSettle();
     expect(store.actedMediaIds, [photo.id]);
@@ -1478,7 +1697,7 @@ void main() {
     final inactive = tester.getSize(
       find.byKey(const ValueKey('review-filmstrip-tile-next-photo')),
     );
-    expect(selected.width - inactive.width, greaterThanOrEqualTo(20));
+    expect(selected.width - inactive.width, greaterThanOrEqualTo(14));
   });
 
   testWidgets('the review queue count stays fully inside the viewport', (
@@ -2139,15 +2358,18 @@ void main() {
 
     await tester.pumpWidget(MaterialApp(home: SettingsScreen(app)));
 
-    final selector = tester.widget<SegmentedButton<DownSwipeAction>>(
-      find.byType(SegmentedButton<DownSwipeAction>),
-    );
-    expect(selector.segments.map((segment) => segment.value), [
+    for (final action in [
       DownSwipeAction.undo,
       DownSwipeAction.none,
       DownSwipeAction.pending,
       DownSwipeAction.returnToAlbum,
-    ]);
+    ]) {
+      expect(
+        find.byKey(ValueKey('down-action-${action.name}')),
+        findsOneWidget,
+      );
+    }
+    expect(find.text('撤回上一步'), findsOneWidget);
     expect(find.text('跳过'), findsNothing);
   });
 
@@ -2376,7 +2598,7 @@ void main() {
     expect(find.text('整理进度'), findsNothing);
     expect(find.text('待删除队列'), findsNothing);
     expect(find.byKey(const Key('home-queue-shortcut')), findsOneWidget);
-    expect(find.text('待删除 0 项'), findsOneWidget);
+    expect(find.text('待删除 0 项', findRichText: true), findsOneWidget);
     expect(find.byKey(const ValueKey('all-media-cover-photo')), findsOneWidget);
     expect(find.byKey(const ValueKey('all-media-cover-video')), findsOneWidget);
     expect(
@@ -3422,14 +3644,14 @@ void main() {
       );
       await tester.pumpWidget(MaterialApp(home: HomeScreen(app)));
       await tester.pumpAndSettle();
-      expect(find.text('待删除 2 项'), findsOneWidget);
+      expect(find.text('待删除 2 项', findRichText: true), findsOneWidget);
       await tester.tap(find.byKey(const Key('home-queue-shortcut')));
       await tester.pumpAndSettle();
       expect(find.byType(QueueScreen), findsOneWidget);
       queuedIds.clear();
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
-      expect(find.text('待删除 0 项'), findsOneWidget);
+      expect(find.text('待删除 0 项', findRichText: true), findsOneWidget);
       expect(find.byType(QueueScreen), findsNothing);
     },
   );
@@ -3588,8 +3810,8 @@ void main() {
       final third = find.byKey(
         const ValueKey('review-filmstrip-tile-third-photo'),
       );
-      expect(tester.getSize(first), const Size(26, 34));
-      expect(tester.getSize(selected), const Size(48, 46));
+      expect(tester.getSize(first), const Size(40, 40));
+      expect(tester.getSize(selected), const Size(56, 46));
       expect(
         tester.getTopLeft(selected).dx - tester.getTopRight(first).dx,
         greaterThanOrEqualTo(6),
@@ -3601,7 +3823,7 @@ void main() {
 
       await tester.drag(
         find.byKey(const Key('review-filmstrip')),
-        const Offset(-26, 0),
+        const Offset(-44, 0),
       );
       await tester.pumpAndSettle();
       expect(find.text('3 / 3'), findsOneWidget);

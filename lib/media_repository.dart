@@ -389,6 +389,7 @@ class MediaRepository {
     );
     if (paths.isEmpty) {
       await store.finishScan(scanId);
+      if (state.isAuth) await reconcileMissingMarks(store);
       return;
     }
     final all = paths.first;
@@ -421,6 +422,7 @@ class MediaRepository {
       if (assets.length < 200) break;
     }
     await store.finishScan(scanId);
+    if (state.isAuth) await reconcileMissingMarks(store);
   }
 
   MediaRecord _recordFromAsset(
@@ -635,6 +637,37 @@ class MediaRepository {
   }
 
   Future<AssetEntity?> get(String id) => AssetEntity.fromId(id);
+
+  Future<AssetEntity?> readable(String id) async {
+    try {
+      final item = await get(id);
+      return item == null || item.isTrashed ? null : item;
+    } catch (_) {
+      // A revoked permission or transient PhotoKit error must not lead to deletion.
+      return null;
+    }
+  }
+
+  // Reconcile on a successful, fully authorized scan. A limited library or a
+  // thumbnail failure must never erase the user's pending marks.
+  Future<void> reconcileMissingMarks(AppStore store) async {
+    final candidates = (await store.queue())
+        .where((row) => row['type'] == null && row['marked_at'] is int)
+        .toList();
+    if (candidates.isEmpty || !(await permission()).isAuth) return;
+    for (final row in candidates) {
+      final id = row['media_id'] as String;
+      AssetEntity? asset;
+      try {
+        asset = await get(id);
+      } catch (_) {
+        continue;
+      }
+      if (asset != null && !asset.isTrashed) continue;
+      if (!(await permission()).isAuth) return;
+      await store.discardMissingMark(id, row['marked_at'] as int);
+    }
+  }
 
   Future<Uint8List?> thumbnail(String id, int width, int height) async {
     final asset = await get(id);
@@ -915,7 +948,7 @@ class MediaRepository {
     final currentPermission = await permission();
     final assets = <AssetEntity>[];
     for (final id in ids) {
-      final asset = await get(id);
+      final asset = await readable(id);
       if (asset == null) {
         final status = currentPermission.isAuth ? 'missing' : 'unknown';
         result[id] = status;
@@ -954,13 +987,20 @@ class MediaRepository {
           await store.setQueueStatus(id, 'queued');
           continue;
         }
-        final now = await get(id);
+        AssetEntity? now;
+        try {
+          now = await get(id);
+        } catch (_) {
+          result[id] = 'unknown';
+          await store.setQueueStatus(id, 'unknown');
+          continue;
+        }
         final confirmed =
             afterPermission == currentPermission &&
             (now == null || now.isTrashed);
         if (confirmed) {
           result[id] = 'confirmedRemoved';
-          await store.removeFromQueue(id);
+          await store.confirmRemoval(id);
         } else {
           result[id] = 'unknown';
           await store.setQueueStatus(id, 'unknown');

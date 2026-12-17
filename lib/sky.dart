@@ -45,6 +45,13 @@ String _scopeName(Scope scope) {
   return scope.label;
 }
 
+String _shortMonth(Scope scope) {
+  final date = DateTime.tryParse('${scope.label}-01');
+  return date == null
+      ? scope.label
+      : '${(date.year % 100).toString().padLeft(2, '0')}年${date.month}月';
+}
+
 String _batchMessage(int count, int requested) => count == requested
     ? '已将 $count 项加入待删除队列，可在队列中复核。'
     : '已加入 $count 项，跳过 ${requested - count} 项收藏或不可访问的内容。';
@@ -233,16 +240,8 @@ class _SkyShortcuts extends StatelessWidget {
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                   colors: _night(context)
-                      ? const [
-                          Color(0xff1647ac),
-                          Color(0xff2b72d1),
-                          Color(0xff6ab1ef),
-                        ]
-                      : const [
-                          Color(0xff095df2),
-                          Color(0xff3286fb),
-                          Color(0xff86caff),
-                        ],
+                      ? const [Color(0xff1647ac), Color(0xff6ab1ef)]
+                      : const [Color(0xff095df2), Color(0xff86caff)],
                 ),
               ),
               child: InkWell(
@@ -263,7 +262,7 @@ class _SkyShortcuts extends StatelessWidget {
                   builder: (context, box) {
                     final large =
                         MediaQuery.textScalerOf(context).scale(14) > 18;
-                    final narrow = box.maxWidth < 325;
+                    final narrow = box.maxWidth < 355;
                     return Container(
                       constraints: const BoxConstraints(minHeight: 106),
                       padding: const EdgeInsets.symmetric(
@@ -284,7 +283,7 @@ class _SkyShortcuts extends StatelessWidget {
                                         has ? '继续整理' : '开始整理',
                                         style: const TextStyle(
                                           color: Colors.white,
-                                          fontSize: 21,
+                                          fontSize: 20,
                                           height: 1.2,
                                           fontWeight: FontWeight.w800,
                                         ),
@@ -324,10 +323,10 @@ class _SkyShortcuts extends StatelessWidget {
                               ],
                             ),
                           ),
-                          SizedBox(width: narrow ? 16 : 35),
+                          SizedBox(width: narrow ? 12 : 30),
                           SizedBox(
-                            width: narrow ? 65 : 92,
-                            height: narrow ? 65 : 78,
+                            width: box.maxWidth < 306 ? 67 : (narrow ? 80 : 96),
+                            height: narrow ? 68 : 78,
                             child: Stack(
                               fit: StackFit.expand,
                               children: [
@@ -395,9 +394,25 @@ class _SkyShortcuts extends StatelessWidget {
                 Expanded(
                   child: FutureBuilder<List<Map<String, Object?>>>(
                     future: queue,
-                    builder: (_, s) => Text(
-                      s.hasData ? '待删除 ${s.data!.length} 项' : '待删除',
-                      style: const TextStyle(
+                    builder: (_, s) => Text.rich(
+                      TextSpan(
+                        text: '待删除',
+                        children: [
+                          if (s.hasData)
+                            TextSpan(
+                              text: ' ${s.data!.length} 项',
+                              style: TextStyle(
+                                color: _muted(context),
+                                fontSize: 14,
+                                fontWeight: FontWeight.w400,
+                              ),
+                            ),
+                        ],
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: _ink(context),
                         fontSize: 16,
                         fontWeight: FontWeight.w600,
                       ),
@@ -414,7 +429,7 @@ class _SkyShortcuts extends StatelessWidget {
   );
 }
 
-Widget _skyLink(String label, {IconData? icon}) => Builder(
+Widget _skyLink(String label, {IconData? icon, bool subtle = false}) => Builder(
   builder: (context) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
@@ -427,10 +442,14 @@ Widget _skyLink(String label, {IconData? icon}) => Builder(
         style: TextStyle(
           fontSize: 14,
           fontWeight: FontWeight.w500,
-          color: _accent(context),
+          color: subtle ? _muted(context) : _accent(context),
         ),
       ),
-      Icon(Icons.chevron_right_rounded, color: _accent(context), size: 18),
+      Icon(
+        Icons.chevron_right_rounded,
+        color: subtle ? _muted(context) : _accent(context),
+        size: 18,
+      ),
     ],
   ),
 );
@@ -442,7 +461,7 @@ Widget _skyHeading(String label, Widget action) => Padding(
       Expanded(
         child: Text(
           label,
-          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+          style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
         ),
       ),
       action,
@@ -576,20 +595,75 @@ class _SkySettings extends StatelessWidget {
     margin: EdgeInsets.zero,
     child: Column(
       children: [
-        ListTile(
-          leading: const Icon(Icons.contrast),
-          title: const Text('外观'),
-          trailing: DropdownButton<ThemeMode>(
-            value: app.appearance,
-            underline: const SizedBox.shrink(),
-            items: const [
-              DropdownMenuItem(value: ThemeMode.system, child: Text('跟随系统')),
-              DropdownMenuItem(value: ThemeMode.light, child: Text('浅色')),
-              DropdownMenuItem(value: ThemeMode.dark, child: Text('深色')),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 14, 14, 6),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                '外观',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                spacing: 6,
+                children: [
+                  for (final option in const [
+                    (ThemeMode.system, Icons.brightness_auto_outlined, '跟随系统'),
+                    (ThemeMode.light, Icons.wb_sunny_outlined, '浅色'),
+                    (ThemeMode.dark, Icons.nightlight_outlined, '深色'),
+                  ])
+                    Expanded(
+                      child: Material(
+                        color: app.appearance == option.$1
+                            ? _skyBlue.withValues(alpha: .12)
+                            : _muted(context).withValues(alpha: .06),
+                        shape: RoundedRectangleBorder(
+                          side: BorderSide(
+                            color: app.appearance == option.$1
+                                ? _skyBlue
+                                : Colors.transparent,
+                          ),
+                          borderRadius: BorderRadius.circular(13),
+                        ),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(13),
+                          onTap: () => app.changeTheme(option.$1),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 10,
+                            ),
+                            child: Column(
+                              children: [
+                                Icon(
+                                  option.$2,
+                                  color: app.appearance == option.$1
+                                      ? _accent(context)
+                                      : _muted(context),
+                                  size: 18,
+                                ),
+                                const SizedBox(height: 4),
+                                FittedBox(
+                                  child: Text(
+                                    option.$3,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      color: app.appearance == option.$1
+                                          ? _accent(context)
+                                          : _ink(context),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ],
-            onChanged: (mode) {
-              if (mode != null) app.changeTheme(mode);
-            },
           ),
         ),
         SwitchListTile(
@@ -611,6 +685,8 @@ Future<void> _monthSummary(
   final rows = await app.store.queue();
   final marked = rows.where((r) => r['month'] == scope.key.substring(6)).length;
   final kept = await app.store.count(scope);
+  final remaining = await app.store.count(scope, unreviewedOnly: true);
+  final progress = await app.store.reviewProgress(scope);
   final photos = await Future.wait([
     for (var i = 0; i < 3 && i < kept; i++) app.store.at(scope, i),
   ]);
@@ -633,35 +709,88 @@ Future<void> _monthSummary(
             const SizedBox(height: 20),
             if (photos.isNotEmpty)
               SizedBox(
-                height: 126,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    for (final photo in photos.whereType<MediaRecord>())
-                      Flexible(
-                        child: Transform.rotate(
-                          angle: (photos.indexOf(photo) - 1) * .07,
-                          child: Card(
-                            child: Padding(
-                              padding: const EdgeInsets.all(4),
-                              child: SizedBox(
-                                width: 90,
-                                height: 116,
-                                child: MediaThumb(app.media, photo.id),
+                height: 146,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      for (final photo in photos.whereType<MediaRecord>())
+                        SizedBox(
+                          child: Transform.rotate(
+                            angle: (photos.indexOf(photo) - 1) * .09,
+                            child: Card(
+                              child: Padding(
+                                padding: const EdgeInsets.all(4),
+                                child: SizedBox(
+                                  width: 90,
+                                  height: 116,
+                                  child: MediaThumb(app.media, photo.id),
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             const SizedBox(height: 16),
-            Text('本月共 ${kept + marked} 项，其中 $marked 项待删除'),
+            Text(
+              remaining == 0
+                  ? '本月已整理完成'
+                  : progress == null
+                  ? '本月尚未开始整理'
+                  : '浏览至第 ${(progress.position + 1).clamp(1, remaining)} 项',
+              style: TextStyle(
+                color: _ink(ctx),
+                fontWeight: FontWeight.w700,
+                fontSize: 19,
+              ),
+            ),
             const SizedBox(height: 16),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, rows.isNotEmpty),
-              child: Text(rows.isEmpty ? '完成' : '复核全部 ${rows.length} 项待删除'),
+            const Divider(height: 1),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              child: Row(
+                children: [
+                  for (final stat in [
+                    ('本月共计', kept + marked),
+                    ('留在相册', kept),
+                    ('待删除', marked),
+                  ])
+                    Expanded(
+                      child: Column(
+                        children: [
+                          Text(
+                            '${stat.$2}',
+                            style: TextStyle(
+                              color: _ink(ctx),
+                              fontWeight: FontWeight.w700,
+                              fontSize: 21,
+                            ),
+                          ),
+                          Text(
+                            stat.$1,
+                            style: TextStyle(color: _muted(ctx), fontSize: 12),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(50),
+                  shape: const StadiumBorder(),
+                ),
+                onPressed: () => Navigator.pop(ctx, rows.isNotEmpty),
+                child: Text(rows.isEmpty ? '返回本月' : '复核全部 ${rows.length} 项待删除'),
+              ),
             ),
           ],
         ),
@@ -717,17 +846,24 @@ class _MonthShelf extends StatelessWidget {
               child: Row(
                 children: [
                   SizedBox(
-                    width: 95,
+                    width:
+                        (MediaQuery.textScalerOf(context).scale(17) * 4.65 + 4)
+                            .clamp(95.0, 126.0),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          _scopeName(scope).replaceFirst(' 年 ', ' 年\n'),
-                          style: const TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w700,
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            _shortMonth(scope),
+                            maxLines: 1,
+                            style: const TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
                         ),
+                        const SizedBox(height: 4),
                         Text(
                           '${entry.$2} 项',
                           style: TextStyle(color: _muted(context)),

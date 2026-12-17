@@ -264,9 +264,9 @@ class _GlassSurface extends StatelessWidget {
       borderRadius: BorderRadius.circular(radius),
       boxShadow: const [
         BoxShadow(
-          color: Color(0x18000000),
-          blurRadius: 18,
-          offset: Offset(0, 8),
+          color: Color(0x0C173857),
+          blurRadius: 13,
+          offset: Offset(0, 4),
         ),
       ],
     ),
@@ -361,11 +361,15 @@ class _GlassActionButton extends StatelessWidget {
             ? const Color(0xFFDC3D45)
             : const Color(0xFFE5EFFF),
         disabledForegroundColor: _muted(context),
+        disabledBackgroundColor: _night(context)
+            ? const Color(0xff263346)
+            : const Color(0xffe6edf7),
+        padding: const EdgeInsets.symmetric(horizontal: 8),
         minimumSize: const Size.fromHeight(52),
         shape: const StadiumBorder(),
       ),
       icon: Icon(icon),
-      label: Text(label),
+      label: FittedBox(fit: BoxFit.scaleDown, child: Text(label, maxLines: 1)),
     ),
   );
 }
@@ -595,18 +599,7 @@ class _SelectedNavIcon extends StatelessWidget {
     key: const Key('home-selected-tab-circle'),
     width: 38,
     height: 38,
-    decoration: BoxDecoration(
-      color: const Color(0xD9FFFFFF),
-      shape: BoxShape.circle,
-      border: Border.all(color: const Color(0xF2FFFFFF), width: 0.8),
-      boxShadow: const [
-        BoxShadow(
-          color: Color(0x1F1557F8),
-          blurRadius: 10,
-          offset: Offset(0, 3),
-        ),
-      ],
-    ),
+    decoration: const BoxDecoration(shape: BoxShape.circle),
     alignment: Alignment.center,
     child: Icon(icon, color: _systemBlue, size: 23),
   );
@@ -627,6 +620,7 @@ class _UnifiedAppBar extends StatelessWidget implements PreferredSizeWidget {
     key: const Key('media-gradient-app-bar'),
     primary: true,
     toolbarHeight: 60,
+    centerTitle: true,
     automaticallyImplyLeading: false,
     forceMaterialTransparency: true,
     backgroundColor: Colors.transparent,
@@ -662,7 +656,7 @@ class _UnifiedAppBar extends StatelessWidget implements PreferredSizeWidget {
     titleSpacing: Navigator.canPop(context) ? 0 : 16,
     title: Column(
       mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         Text(
           title,
@@ -791,7 +785,7 @@ class _SelectionMarker extends StatelessWidget {
     width: 28,
     height: 28,
     decoration: BoxDecoration(
-      color: selected ? _systemBlue : const Color(0x66000000),
+      color: selected ? _skyBlue : const Color(0x290A1836),
       shape: BoxShape.circle,
       border: Border.all(color: Colors.white, width: 2),
     ),
@@ -1014,16 +1008,13 @@ class CleanerState extends ChangeNotifier {
   }
 
   Future<Set<String>> protectedIds(Iterable<String> ids) async {
-    if (!protectFavorites) return {};
-    final protected = await store.favoriteIds();
+    final protected = protectFavorites ? await store.favoriteIds() : <String>{};
     final targets = ids.toSet().difference(protected).toList();
     for (var index = 0; index < targets.length; index += 12) {
       await Future.wait(
         targets.skip(index).take(12).map((id) async {
-          try {
-            final asset = await media.get(id);
-            if (asset == null || asset.isFavorite) protected.add(id);
-          } catch (_) {
+          final asset = await media.readable(id);
+          if (asset == null || (protectFavorites && asset.isFavorite)) {
             protected.add(id);
           }
         }),
@@ -1207,16 +1198,17 @@ class _CleanerAppState extends State<CleanerApp> with WidgetsBindingObserver {
         scaffoldBackgroundColor: _systemBackground,
         appBarTheme: const AppBarTheme(
           backgroundColor: Colors.transparent,
-          foregroundColor: Colors.white,
+          foregroundColor: _primaryLabel,
+          systemOverlayStyle: SystemUiOverlayStyle.dark,
           surfaceTintColor: Colors.transparent,
           elevation: 0,
           scrolledUnderElevation: 0,
-          centerTitle: false,
+          centerTitle: true,
           toolbarHeight: 52,
           titleTextStyle: TextStyle(
             fontSize: 17,
             fontWeight: FontWeight.w600,
-            color: Colors.white,
+            color: _primaryLabel,
           ),
         ),
         cardTheme: CardThemeData(
@@ -2482,8 +2474,8 @@ class _HomeScreenState extends State<HomeScreen> {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
-            fontSize: 27,
-            fontWeight: FontWeight.w800,
+            fontSize: 24,
+            fontWeight: FontWeight.w700,
             letterSpacing: -0.55,
           ),
         ),
@@ -2493,8 +2485,8 @@ class _HomeScreenState extends State<HomeScreen> {
         tooltip: '使用教程',
         icon: Icons.help_outline_rounded,
         foregroundColor: _systemBlue,
-        diameter: 44,
-        iconSize: 24,
+        diameter: 40,
+        iconSize: 21,
         onPressed: () => _open(
           OnboardingScreen(
             downAction: app.downAction,
@@ -2545,24 +2537,22 @@ class _HomeScreenState extends State<HomeScreen> {
     builder: (context, queue) => Card(
       margin: EdgeInsets.zero,
       child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 18,
-          vertical: 12,
-        ),
-        leading: const CircleAvatar(
-          backgroundColor: Color(0xFFEAF0FF),
-          child: Icon(Icons.delete_outline, color: _systemBlue),
-        ),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+        leading: const Icon(Icons.inbox_outlined, size: 22),
         title: const Text(
-          '待删除队列',
-          style: TextStyle(fontWeight: FontWeight.w700),
+          '待删除',
+          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
         ),
-        subtitle: Text(
-          queue.hasData
-              ? '${queue.data!.length} 项待复核 · 删除前会再次确认'
-              : '先复核，再交给系统处理',
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              queue.hasData ? '${queue.data!.length} 项' : '读取中',
+              style: TextStyle(color: _muted(context)),
+            ),
+            const Icon(Icons.chevron_right, size: 19),
+          ],
         ),
-        trailing: const Icon(Icons.chevron_right),
         onTap: () => _open(QueueScreen(app)),
       ),
     ),
@@ -2767,8 +2757,10 @@ class _HomeScreenState extends State<HomeScreen> {
           '全部照片与视频',
           FutureBuilder<int>(
             future: allCount,
-            builder: (_, snapshot) =>
-                _skyLink(snapshot.hasData ? '${snapshot.data} 项' : '读取中'),
+            builder: (_, snapshot) => _skyLink(
+              snapshot.hasData ? '${snapshot.data} 项' : '读取中',
+              subtle: true,
+            ),
           ),
         ),
         ClipRRect(
@@ -2969,7 +2961,7 @@ class _HomeScreenState extends State<HomeScreen> {
               const Padding(
                 padding: EdgeInsets.only(top: 18),
                 child: Text(
-                  '自拍和动态照片在 Android 上没有统一的可靠标记，可在“全部”中查看。',
+                  '自拍及动态照片可在“全部照片与视频”中查看。',
                   style: TextStyle(color: _secondaryLabel, fontSize: 12),
                 ),
               ),
@@ -3054,7 +3046,7 @@ class _HomeScreenState extends State<HomeScreen> {
         borderRadius: BorderRadius.circular(14),
         onTap: () => _open(ScopeScreen(app, Scope.all)),
         child: Ink(
-          height: 176,
+          height: 118,
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
             color: _card(context),
@@ -3062,8 +3054,8 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           child: Row(
             children: [
-              Expanded(
-                flex: 5,
+              SizedBox.square(
+                dimension: 90,
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(10),
                   child: FutureBuilder<List<MediaRecord>>(
@@ -3075,41 +3067,33 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               const SizedBox(width: 14),
               Expanded(
-                flex: 4,
                 child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(
-                      Icons.photo_library_outlined,
-                      color: _systemBlue,
-                      size: 25,
-                    ),
-                    const Spacer(),
-                    const Text(
-                      '全部照片与视频',
-                      maxLines: 2,
-                      style: TextStyle(
-                        fontSize: 17,
-                        height: 1.12,
-                        fontWeight: FontWeight.w600,
+                    const FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        '全部照片与视频',
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      count.hasData ? '${count.data} 项 · 打开图库' : '正在读取图库',
-                      style: const TextStyle(
-                        color: _secondaryLabel,
-                        fontSize: 13,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    const Icon(
-                      Icons.chevron_right_rounded,
-                      color: _systemBlue,
-                      size: 22,
+                      count.hasData ? '${count.data} 项' : '读取中',
+                      style: TextStyle(color: _muted(context), fontSize: 13),
                     ),
                   ],
                 ),
+              ),
+              Icon(
+                Icons.chevron_right_rounded,
+                color: _muted(context),
+                size: 20,
               ),
             ],
           ),
@@ -3163,17 +3147,46 @@ class _HomeScreenState extends State<HomeScreen> {
         child: Text(
           '相册',
           key: Key('albums-large-title'),
-          style: TextStyle(fontSize: 27, fontWeight: FontWeight.w800),
+          style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700),
         ),
       ),
-      SegmentedButton<bool>(
-        showSelectedIcon: false,
-        segments: const [
-          ButtonSegment(value: true, label: Text('按月')),
-          ButtonSegment(value: false, label: Text('相簿')),
-        ],
-        selected: {byMonth},
-        onSelectionChanged: (v) => setState(() => byMonth = v.first),
+      Container(
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+          color: _night(context)
+              ? const Color(0xff263346)
+              : const Color(0xffe6effc),
+          borderRadius: BorderRadius.circular(13),
+        ),
+        child: Row(
+          children: [
+            for (final by in [true, false])
+              Material(
+                color: byMonth == by ? _card(context) : Colors.transparent,
+                borderRadius: BorderRadius.circular(10),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () => setState(() => byMonth = by),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 15,
+                      vertical: 8,
+                    ),
+                    child: Text(
+                      by ? '按月' : '相簿',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: byMonth == by
+                            ? _accent(context)
+                            : _muted(context),
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     ],
   );
@@ -3315,17 +3328,24 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _more() => ListView(
     padding: const EdgeInsets.fromLTRB(20, 4, 20, 112),
     children: [
-      const Text(
-        '我的',
-        key: Key('profile-large-title'),
-        style: TextStyle(
-          fontSize: 27,
-          height: 1.08,
-          fontWeight: FontWeight.w700,
-          letterSpacing: -0.8,
-        ),
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Expanded(
+            child: Text(
+              '我的',
+              key: Key('profile-large-title'),
+              style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700),
+            ),
+          ),
+          IconButton(
+            tooltip: '整理设置',
+            onPressed: () => _open(SettingsScreen(app)),
+            icon: const Icon(Icons.tune_rounded),
+          ),
+        ],
       ),
-      const SizedBox(height: 22),
+      const SizedBox(height: 12),
       _storageOverview(),
       _sectionTitle('待处理'),
       _queueCard(),
@@ -3339,9 +3359,18 @@ class _HomeScreenState extends State<HomeScreen> {
         child: Column(
           children: [
             ListTile(
-              leading: const Icon(Icons.swipe_down_outlined),
-              title: const Text('下滑动作与设置'),
-              trailing: const Icon(Icons.chevron_right),
+              leading: const Icon(Icons.tune_rounded),
+              title: const Text('整理设置'),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '下滑${app.downAction.label}',
+                    style: TextStyle(fontSize: 12, color: _muted(context)),
+                  ),
+                  const Icon(Icons.chevron_right, size: 18),
+                ],
+              ),
               onTap: () => _open(SettingsScreen(app)),
             ),
             const Divider(height: 1, indent: 56),
@@ -3371,7 +3400,7 @@ class _HomeScreenState extends State<HomeScreen> {
       const Padding(
         padding: EdgeInsets.only(top: 20),
         child: Text(
-          '照片仅在本机读取。待删除标记不会立即删除媒体。',
+          '照片仅在本机读取',
           textAlign: TextAlign.center,
           style: TextStyle(color: _secondaryLabel, fontSize: 12),
         ),
@@ -3446,6 +3475,9 @@ class _HomeScreenState extends State<HomeScreen> {
         child: _GlassSurface(
           key: const Key('home-glass-nav'),
           radius: 30,
+          color: _night(context)
+              ? const Color(0xF41B2637)
+              : const Color(0xfaffffff),
           child: Stack(
             children: [
               NavigationBar(
@@ -3505,6 +3537,39 @@ class _HomeScreenState extends State<HomeScreen> {
   );
 }
 
+// Picking, auto scrolling and restoring an anchor all use the same section
+// geometry so switching between browse and multi-select cannot move the tiles.
+class _PhotoDay {
+  const _PhotoDay(this.label, this.start, this.count);
+  final String label;
+  final int start, count;
+  static const header = 44.0;
+  double height(int columns, double stride) =>
+      header + ((count + columns - 1) ~/ columns) * stride - 4;
+
+  static List<_PhotoDay> group(List<MediaRecord> records) {
+    final result = <_PhotoDay>[];
+    var start = 0;
+    while (start < records.length) {
+      final label = _formatMediaDate(records[start].takenAt);
+      var end = start + 1;
+      while (end < records.length &&
+          _formatMediaDate(records[end].takenAt) == label) {
+        end++;
+      }
+      result.add(
+        _PhotoDay(
+          label.replaceFirst(RegExp(r'^\d{4}年'), ''),
+          start,
+          end - start,
+        ),
+      );
+      start = end;
+    }
+    return result;
+  }
+}
+
 class _DragSelectableGrid extends StatefulWidget {
   const _DragSelectableGrid({
     required this.gridKey,
@@ -3518,8 +3583,10 @@ class _DragSelectableGrid extends StatefulWidget {
     required this.busy,
     required this.isSelected,
     required this.onSelectionChanged,
+    this.days = const [],
   });
 
+  final List<_PhotoDay> days;
   final Key gridKey;
   final ScrollController controller;
   final EdgeInsets padding;
@@ -3575,8 +3642,22 @@ class _DragSelectableGridState extends State<_DragSelectableGrid> {
     if (column >= widget.crossAxisCount || x - column * stride > extent) {
       return null;
     }
-    final y = local.dy + widget.controller.offset - widget.padding.top;
+    var y = local.dy + widget.controller.offset - widget.padding.top;
     if (y < 0) return null;
+    if (widget.days.isNotEmpty) {
+      for (final day in widget.days) {
+        final h = day.height(widget.crossAxisCount, stride);
+        if (y >= h) {
+          y -= h;
+          continue;
+        }
+        y -= _PhotoDay.header;
+        if (y < 0 || y % stride > extent) return null;
+        final offset = (y / stride).floor() * widget.crossAxisCount + column;
+        return offset < day.count ? day.start + offset : null;
+      }
+      return null;
+    }
     final row = (y / stride).floor();
     if (y - row * stride > extent) return null;
     final index = row * widget.crossAxisCount + column;
@@ -3686,45 +3767,107 @@ class _DragSelectableGridState extends State<_DragSelectableGrid> {
   @override
   Widget build(BuildContext context) => Listener(
     key: surfaceKey,
-    child: GridView.builder(
-      key: widget.gridKey,
-      controller: widget.controller,
-      physics: pointer == null ? null : const NeverScrollableScrollPhysics(),
-      padding: widget.padding,
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: widget.crossAxisCount,
-        crossAxisSpacing: 4,
-        mainAxisSpacing: 4,
-      ),
-      itemCount: widget.itemCount,
-      itemBuilder: (context, index) {
-        final item = widget.itemBuilder(context, index);
-        if (!widget.enabled) return item;
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            item,
-            Positioned(
-              right: 0,
-              top: 0,
-              child: Listener(
-                key: widget.selectionKeyBuilder(index),
-                onPointerDown: (event) => _pointerDown(index, event),
-                onPointerMove: _pointerMove,
-                onPointerUp: _pointerEnd,
-                onPointerCancel: _pointerEnd,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => _toggleSelection(index),
-                  child: const SizedBox.square(dimension: 44),
+    child: widget.days.isNotEmpty
+        ? CustomScrollView(
+            key: widget.gridKey,
+            controller: widget.controller,
+            physics: pointer == null
+                ? null
+                : const NeverScrollableScrollPhysics(),
+            slivers: [
+              SliverToBoxAdapter(child: SizedBox(height: widget.padding.top)),
+              for (final day in widget.days) ...[
+                SliverToBoxAdapter(
+                  child: SizedBox(
+                    height: _PhotoDay.header,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Row(
+                        children: [
+                          Text(
+                            day.label,
+                            style: TextStyle(
+                              color: _ink(context),
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const Spacer(),
+                          Text(
+                            '${day.count} 项',
+                            style: TextStyle(
+                              color: _muted(context),
+                              fontSize: 13,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
+                SliverPadding(
+                  padding: EdgeInsets.only(
+                    left: widget.padding.left,
+                    right: widget.padding.right,
+                  ),
+                  sliver: SliverGrid.builder(
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: widget.crossAxisCount,
+                      mainAxisSpacing: 4,
+                      crossAxisSpacing: 4,
+                    ),
+                    itemCount: day.count,
+                    itemBuilder: (context, i) => _cell(context, day.start + i),
+                  ),
+                ),
+              ],
+              SliverToBoxAdapter(
+                child: SizedBox(height: widget.padding.bottom),
               ),
+            ],
+          )
+        : GridView.builder(
+            key: widget.gridKey,
+            controller: widget.controller,
+            physics: pointer == null
+                ? null
+                : const NeverScrollableScrollPhysics(),
+            padding: widget.padding,
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: widget.crossAxisCount,
+              crossAxisSpacing: 4,
+              mainAxisSpacing: 4,
             ),
-          ],
-        );
-      },
-    ),
+            itemCount: widget.itemCount,
+            itemBuilder: _cell,
+          ),
   );
+  Widget _cell(BuildContext context, int index) {
+    final item = widget.itemBuilder(context, index);
+    if (!widget.enabled) return item;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        item,
+        Positioned(
+          right: 0,
+          top: 0,
+          child: Listener(
+            key: widget.selectionKeyBuilder(index),
+            onPointerDown: (event) => _pointerDown(index, event),
+            onPointerMove: _pointerMove,
+            onPointerUp: _pointerEnd,
+            onPointerCancel: _pointerEnd,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => _toggleSelection(index),
+              child: const SizedBox.square(dimension: 44),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class SystemAlbumScreen extends StatefulWidget {
@@ -4176,6 +4319,39 @@ class _SimilarPhotosScreenState extends State<SimilarPhotosScreen> {
       key: const Key('similar-groups'),
       slivers: [
         SliverToBoxAdapter(child: SizedBox(height: _appHeaderInset(context))),
+        if (currentGroups.isNotEmpty)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+              child: Row(
+                children: [
+                  Text(
+                    '${currentGroups.length} 组',
+                    style: TextStyle(
+                      color: _ink(context),
+                      fontWeight: FontWeight.w700,
+                      fontSize: 18,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '共 ${currentGroups.fold<int>(0, (n, g) => n + g.items.length)} 张',
+                    style: TextStyle(color: _muted(context)),
+                  ),
+                  const Spacer(),
+                  Icon(
+                    Icons.shield_outlined,
+                    size: 16,
+                    color: _accent(context),
+                  ),
+                  Text(
+                    ' 本机分析',
+                    style: TextStyle(color: _accent(context), fontSize: 13),
+                  ),
+                ],
+              ),
+            ),
+          ),
         if (generatedAt != null)
           SliverToBoxAdapter(
             child: Padding(
@@ -4371,7 +4547,10 @@ class _SimilarPhotoGroupCard extends StatefulWidget {
   State<_SimilarPhotoGroupCard> createState() => _SimilarPhotoGroupCardState();
 }
 
-class _SimilarPhotoGroupCardState extends State<_SimilarPhotoGroupCard> {
+class _SimilarPhotoGroupCardState extends State<_SimilarPhotoGroupCard>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => chosenKeeper != null;
   final selected = <String>{};
   Map<String, int>? sizes;
   int sizeLoadToken = 0;
@@ -4396,12 +4575,10 @@ class _SimilarPhotoGroupCardState extends State<_SimilarPhotoGroupCard> {
     }
     setState(() {
       chosenKeeper = result;
-      selected
-        ..clear()
-        ..addAll(
-          widget.group.items.where((m) => m.id != result.id).map((m) => m.id),
-        );
+      // Picking A or B is not consent to select every unseen photo.
+      selected.clear();
     });
+    updateKeepAlive();
   }
 
   @override
@@ -4417,6 +4594,7 @@ class _SimilarPhotoGroupCardState extends State<_SimilarPhotoGroupCard> {
     if (oldSignature != itemSignature) {
       chosenKeeper = null;
       selected.clear();
+      updateKeepAlive();
       sizes = null;
       _loadSizes();
     }
@@ -4508,6 +4686,7 @@ class _SimilarPhotoGroupCardState extends State<_SimilarPhotoGroupCard> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final rest = widget.group.items.where((item) => item.id != keeper.id);
     final allRestSelected = rest.every((item) => selected.contains(item.id));
     return DecoratedBox(
@@ -4537,13 +4716,16 @@ class _SimilarPhotoGroupCardState extends State<_SimilarPhotoGroupCard> {
                     'similar-select-rest-${widget.group.items.first.id}',
                   ),
                   onPressed: queueing ? null : _toggleRest,
-                  child: Text(allRestSelected ? '清空' : '选择其余'),
+                  child: Text(allRestSelected ? '清空' : '选择其余 ${rest.length} 张'),
                 ),
               ],
             ),
             const SizedBox(height: 8),
             SizedBox(
-              height: 116,
+              height: ((MediaQuery.sizeOf(context).width - 88) / 3).clamp(
+                92.0,
+                140.0,
+              ),
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 itemCount: widget.group.items.length,
@@ -4553,7 +4735,8 @@ class _SimilarPhotoGroupCardState extends State<_SimilarPhotoGroupCard> {
                   final isKeeper = item.id == keeper.id;
                   final isSelected = selected.contains(item.id);
                   return SizedBox.square(
-                    dimension: 116,
+                    dimension: ((MediaQuery.sizeOf(context).width - 88) / 3)
+                        .clamp(92.0, 140.0),
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
@@ -4607,50 +4790,58 @@ class _SimilarPhotoGroupCardState extends State<_SimilarPhotoGroupCard> {
                               ),
                             ),
                           ),
-                        Positioned(
-                          right: 0,
-                          top: 0,
-                          child: SizedBox.square(
-                            dimension: 48,
-                            child: IconButton(
-                              key: ValueKey('similar-select-${item.id}'),
-                              onPressed: queueing
-                                  ? null
-                                  : () => _toggle(item.id),
-                              padding: const EdgeInsets.all(10),
-                              icon: _SelectionMarker(selected: isSelected),
+                        if (item.id != chosenKeeper?.id)
+                          Positioned(
+                            right: 0,
+                            top: 0,
+                            child: SizedBox.square(
+                              dimension: 48,
+                              child: IconButton(
+                                key: ValueKey('similar-select-${item.id}'),
+                                onPressed: queueing
+                                    ? null
+                                    : () => _toggle(item.id),
+                                padding: const EdgeInsets.all(10),
+                                icon: _SelectionMarker(selected: isSelected),
+                              ),
                             ),
                           ),
-                        ),
                       ],
                     ),
                   );
                 },
               ),
             ),
-            const SizedBox(height: 12),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                onPressed: queueing ? null : _compare,
-                icon: const Icon(Icons.compare_outlined),
-                label: const Text('双图对比'),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    chosenKeeper != null && selected.isEmpty
+                        ? '已锁定 1 张 · 其余未勾选'
+                        : _spaceSummary(),
+                    style: TextStyle(color: _muted(context), fontSize: 12),
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: queueing ? null : _compare,
+                  icon: const Icon(Icons.compare_outlined, size: 17),
+                  label: const Text('双图对比'),
+                ),
+              ],
+            ),
+            if (selected.isNotEmpty)
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  key: ValueKey('similar-queue-${widget.group.items.first.id}'),
+                  onPressed: selected.isEmpty || queueing
+                      ? null
+                      : _queueSelected,
+                  icon: const Icon(Icons.delete_sweep_outlined),
+                  label: Text(queueing ? '正在加入…' : '加入待删除'),
+                ),
               ),
-            ),
-            Text(
-              _spaceSummary(),
-              style: const TextStyle(color: _secondaryLabel, fontSize: 13),
-            ),
-            const SizedBox(height: 10),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                key: ValueKey('similar-queue-${widget.group.items.first.id}'),
-                onPressed: selected.isEmpty || queueing ? null : _queueSelected,
-                icon: const Icon(Icons.delete_sweep_outlined),
-                label: Text(queueing ? '正在加入…' : '加入待删除'),
-              ),
-            ),
           ],
         ),
       ),
@@ -4709,6 +4900,9 @@ class _ScopeScreenState extends State<ScopeScreen> {
   List<MediaRecord>? selectionItems;
   bool pendingOnly = false;
   bool reviewStarted = false;
+  List<MediaRecord>? monthItems;
+  List<_PhotoDay> days = const [];
+  int _loadVersion = 0;
   bool libraryMenuExpanded = true;
   bool showingAlbums = false;
   bool selecting = false;
@@ -4733,6 +4927,7 @@ class _ScopeScreenState extends State<ScopeScreen> {
   }
 
   Future<void> _refresh({String? focusId}) async {
+    final request = ++_loadVersion;
     if (widget.app.downAction != DownSwipeAction.pending && pendingOnly) {
       pendingOnly = false;
     }
@@ -4744,6 +4939,9 @@ class _ScopeScreenState extends State<ScopeScreen> {
         ? await widget.app.store.count(widget.scope, pendingOnly: true)
         : 0;
     final monthly = widget.scope.key.startsWith('month:') && !pendingOnly;
+    final monthRecords = monthly
+        ? await widget.app.store.list(widget.scope)
+        : null;
     if (monthly && focusId == null && !widget.startReview) {
       focusId = await widget.app.store.anchor(widget.scope);
     }
@@ -4754,9 +4952,11 @@ class _ScopeScreenState extends State<ScopeScreen> {
             focusId,
             pendingOnly: pendingOnly,
           );
-    if (!mounted) return;
+    if (!mounted || request != _loadVersion) return;
     setState(() {
-      count = total;
+      monthItems = monthRecords;
+      days = monthRecords == null ? const [] : _PhotoDay.group(monthRecords);
+      count = monthRecords?.length ?? total;
       pendingCount = pending;
       focusedIndex = focus != null && focus >= 0 && focus < total
           ? focus
@@ -4764,7 +4964,12 @@ class _ScopeScreenState extends State<ScopeScreen> {
     });
     if (focusedIndex != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !gridController.hasClients) return;
+        if (!mounted ||
+            !gridController.hasClients ||
+            focusedIndex == null ||
+            request != _loadVersion) {
+          return;
+        }
         final columns = _photoGridColumnCount(MediaQuery.sizeOf(context).width);
         const horizontalPadding = 8.0;
         final topPadding = _appHeaderInset(context) + 6;
@@ -4774,9 +4979,20 @@ class _ScopeScreenState extends State<ScopeScreen> {
                 horizontalPadding -
                 spacing * (columns - 1)) /
             columns;
-        final row = focusedIndex! ~/ columns;
+        var relative = focusedIndex!;
+        var position = topPadding;
+        for (final day in days) {
+          if (relative < day.count) {
+            position += _PhotoDay.header;
+            break;
+          }
+          relative -= day.count;
+          position += day.height(columns, itemExtent + spacing);
+        }
         final itemCenter =
-            topPadding + row * (itemExtent + spacing) + itemExtent / 2;
+            position +
+            (relative ~/ columns) * (itemExtent + spacing) +
+            itemExtent / 2;
         final offset =
             (itemCenter - gridController.position.viewportDimension / 2)
                 .clamp(
@@ -4827,10 +5043,9 @@ class _ScopeScreenState extends State<ScopeScreen> {
     }
     if (selectionLoading) return;
     setState(() => selectionLoading = true);
-    final items = await widget.app.store.list(
-      widget.scope,
-      pendingOnly: pendingOnly,
-    );
+    final items =
+        monthItems ??
+        await widget.app.store.list(widget.scope, pendingOnly: pendingOnly);
     if (!mounted) return;
     setState(() {
       selectionItems = items;
@@ -5064,6 +5279,7 @@ class _ScopeScreenState extends State<ScopeScreen> {
       onNotification: _handleScroll,
       child: _DragSelectableGrid(
         gridKey: const Key('scope-media-grid'),
+        days: days,
         controller: gridController,
         padding: padding,
         crossAxisCount: _photoGridColumnCount(MediaQuery.sizeOf(context).width),
@@ -5078,6 +5294,9 @@ class _ScopeScreenState extends State<ScopeScreen> {
         itemBuilder: (context, index) {
           if (selecting && items != null) {
             return _scopeMediaTile(items[index], index);
+          }
+          if (monthItems != null) {
+            return _scopeMediaTile(monthItems![index], index);
           }
           return FutureBuilder<MediaRecord?>(
             future: widget.app.store.at(
@@ -5265,37 +5484,56 @@ class _ScopeScreenState extends State<ScopeScreen> {
           ),
         if (widget.scope.key.startsWith('month:') && !pendingOnly && !selecting)
           Positioned(
-            left: 16,
-            right: 16,
+            left: 0,
+            right: 0,
             bottom: 0,
-            child: SafeArea(
-              top: false,
-              minimum: const EdgeInsets.only(bottom: 10),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: FilledButton.icon(
-                      onPressed: count == 0 ? null : () => _open(null),
-                      icon: const Icon(Icons.arrow_forward_rounded),
-                      label: Text(
-                        focusedIndex == null
-                            ? '逐张整理'
-                            : '从第 ${focusedIndex! + 1} 项继续',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+            child: ColoredBox(
+              color: Theme.of(context).scaffoldBackgroundColor,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                child: SafeArea(
+                  top: false,
+                  minimum: const EdgeInsets.only(bottom: 10),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: count == 0 ? null : () => _open(null),
+                          icon: const Icon(Icons.arrow_forward_rounded),
+                          label: Text(
+                            focusedIndex == null
+                                ? '逐张整理'
+                                : '从第 ${focusedIndex! + 1} 项继续',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
                       ),
-                    ),
+                      const SizedBox(width: 8),
+                      IconButton.filledTonal(
+                        style: IconButton.styleFrom(
+                          foregroundColor: _accent(context),
+                          backgroundColor: _night(context)
+                              ? const Color(0xff223759)
+                              : const Color(0xffe4efff),
+                        ),
+                        tooltip: '本月回顾',
+                        icon: Icon(
+                          Icons.insights_outlined,
+                          color: _accent(context),
+                        ),
+                        onPressed: () async {
+                          await _monthSummary(
+                            context,
+                            widget.app,
+                            widget.scope,
+                          );
+                          if (mounted) await _refresh();
+                        },
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 8),
-                  IconButton.filledTonal(
-                    tooltip: '本月回顾',
-                    icon: const Icon(Icons.insights_outlined),
-                    onPressed: () async {
-                      await _monthSummary(context, widget.app, widget.scope);
-                      if (mounted) await _refresh();
-                    },
-                  ),
-                ],
+                ),
               ),
             ),
           ),
@@ -5715,9 +5953,9 @@ class _ReviewScreenState extends State<ReviewScreen>
   static const _undoFlingDistance = 64.0;
   static const _verticalActionDistance = 76.0;
   static const _undoActionDistance = 128.0;
-  static const _filmstripItemWidth = 26.0;
-  static const _filmstripSelectedWidth = 60.0;
-  static const _filmstripSelectedTileWidth = 48.0;
+  static const _filmstripItemWidth = 44.0;
+  static const _filmstripSelectedWidth = 66.0;
+  static const _filmstripSelectedTileWidth = 56.0;
 
   int index = 0;
   int total = 0;
@@ -5913,11 +6151,57 @@ class _ReviewScreenState extends State<ReviewScreen>
     await _load();
   }
 
+  void _confirmedRemoval(Set<String> ids) {
+    if (!mounted) return;
+    undoHistory.removeWhere((entry) => ids.contains(entry.item.id));
+    sourceOrder?.removeWhere((item) => ids.contains(item.id));
+    previewCache.removeWhere((id, _) => ids.contains(id));
+    filmstripItemCache.clear();
+    _clearUndoPull();
+  }
+
+  Future<void> _realignAfterQueue() async {
+    if (busy || !mounted) return;
+    setState(() => busy = true);
+    final anchor = current?.id;
+    try {
+      filmstripItemCache.clear();
+      if (sourceOrder != null) {
+        await _refreshSource();
+        total = sourceItems!.length;
+        if (anchor != null) index = _sourcePositionOf(anchor);
+      } else {
+        total = await widget.app.store.count(
+          widget.scope,
+          pendingOnly: widget.pendingOnly,
+          unreviewedOnly: !widget.pendingOnly,
+        );
+        if (anchor != null) {
+          index = await widget.app.store.positionOf(
+            widget.scope,
+            anchor,
+            pendingOnly: widget.pendingOnly,
+            unreviewedOnly: !widget.pendingOnly,
+          );
+        }
+      }
+      index = total == 0 ? 0 : index.clamp(0, total - 1);
+      if (mounted) await _load();
+    } finally {
+      _finishBusy();
+    }
+  }
+
   Future<void> _refreshSource() async {
     final original = sourceOrder;
     if (original == null) return;
     if (widget.pendingOnly || widget.includeReviewedSource) {
-      sourceItems = List<MediaRecord>.of(original);
+      final queued = (await widget.app.store.queue())
+          .map((r) => r['media_id'])
+          .toSet();
+      sourceItems = original
+          .where((item) => !queued.contains(item.id))
+          .toList();
       return;
     }
     final reviewed = await widget.app.store.reviewedIds(widget.scope);
@@ -6088,8 +6372,17 @@ class _ReviewScreenState extends State<ReviewScreen>
   Future<Uint8List?> _previewFor(MediaRecord item) {
     final cached = previewCache[item.id];
     if (cached != null) return cached;
-    final future = widget.app.media.thumbnail(item.id, 1080, 1080);
+    final future = widget.app.media
+        .thumbnail(item.id, 1080, 1080)
+        .catchError((Object _) => null);
     previewCache[item.id] = future;
+    unawaited(
+      future.then((bytes) {
+        if (bytes == null && identical(previewCache[item.id], future)) {
+          previewCache.remove(item.id);
+        }
+      }),
+    );
     if (previewCache.length > 6) {
       final protected = {current?.id, incoming?.id, item.id};
       for (final id in previewCache.keys.toList()) {
@@ -6284,6 +6577,14 @@ class _ReviewScreenState extends State<ReviewScreen>
           )
         : _animateTo(Offset(0, size.height * 1.08), velocity: velocity);
     try {
+      if (action == ReviewAction.delete &&
+          await widget.app.media.readable(actedItem.id) == null) {
+        await animation;
+        if (!mounted) return;
+        await _returnToCenter();
+        if (mounted) _showEdgeNotice('此项已移除或暂不可访问，未加入待删除');
+        return;
+      }
       final snapshot = await widget.app.store.act(
         widget.scope,
         actedItem,
@@ -6357,6 +6658,10 @@ class _ReviewScreenState extends State<ReviewScreen>
       }
       _prefetchAround(index);
       _centerFilmstrip();
+    } on ExpiredReviewAction {
+      await animation;
+      if (mounted) await _returnToCenter();
+      if (mounted) _showEdgeNotice('此项已在待删除中');
     } finally {
       _finishBusy();
     }
@@ -6515,6 +6820,13 @@ class _ReviewScreenState extends State<ReviewScreen>
       if (!fromSwipe) undoPullProgress = 0;
     });
     try {
+      if (await widget.app.media.readable(entry.item.id) == null) {
+        if (mounted) {
+          await _returnToCenter();
+          if (mounted) _showEdgeNotice('此项已移除或无法读取，不能撤回');
+        }
+        return;
+      }
       await Future.wait([
         _animateUndoTo(1, duration: const Duration(milliseconds: 360)),
         widget.app.store.undo(entry.snapshot),
@@ -6565,6 +6877,11 @@ class _ReviewScreenState extends State<ReviewScreen>
       _prefetchAround(index);
       _centerFilmstrip();
       _showEdgeNotice('已撤回 1 张');
+    } on ExpiredReviewAction {
+      if (mounted) {
+        await _returnToCenter();
+        if (mounted) _showEdgeNotice('此项已处理，不能再撤回');
+      }
     } catch (_) {
       undoHistory.add(entry);
       if (mounted) {
@@ -6805,11 +7122,11 @@ class _ReviewScreenState extends State<ReviewScreen>
                         curve: Curves.easeOutCubic,
                         width: selected
                             ? _filmstripSelectedTileWidth
-                            : _filmstripItemWidth,
-                        height: selected ? 46 : 34,
+                            : _filmstripItemWidth - 4,
+                        height: selected ? 46 : 40,
                         decoration: BoxDecoration(
                           color: const Color(0xFF2A3342),
-                          borderRadius: BorderRadius.circular(6),
+                          borderRadius: BorderRadius.circular(9),
                           border: Border.all(
                             color: selected
                                 ? _systemBlue
@@ -6967,6 +7284,26 @@ class _ReviewScreenState extends State<ReviewScreen>
               )
             else
               _mediaStage(item),
+            if (immersive && zoom <= 1.001)
+              const Positioned.fill(
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Color(0x9C000000),
+                          Colors.transparent,
+                          Colors.transparent,
+                          Color(0xAA000000),
+                        ],
+                        stops: [0, .19, .78, 1],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             ValueListenableBuilder<int>(
               valueListenable: gestureFrame,
               builder: (context, _, _) => Visibility(
@@ -6988,37 +7325,53 @@ class _ReviewScreenState extends State<ReviewScreen>
                       ),
                       Align(
                         alignment: Alignment.topCenter,
-                        child: _glass(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 13,
-                            vertical: 8,
-                          ),
-                          color: _appleGlass,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                item == null
-                                    ? '$total / $total'
-                                    : '${index + 1} / $total',
-                                style: const TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                  letterSpacing: 0.2,
-                                ),
-                              ),
-                              if (item != null) ...[
-                                const SizedBox(height: 2),
-                                Text(
-                                  _formatMediaDate(item.takenAt),
-                                  style: const TextStyle(
-                                    color: _secondaryLabel,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w600,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(52, 0, 52, 0),
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (item != null) ...[
+                                  Text(
+                                    _formatMediaDate(item.takenAt),
+                                    style: TextStyle(
+                                      color: immersive
+                                          ? Colors.white
+                                          : _ink(context),
+                                      fontSize: 17,
+                                      fontWeight: FontWeight.w700,
+                                    ),
                                   ),
-                                ),
+                                  if (item.takenAt > 0)
+                                    Text(
+                                      _formatMediaDateTime(item.takenAt)
+                                          .split(' ')
+                                          .last,
+                                      style: TextStyle(
+                                        color: immersive
+                                            ? Colors.white
+                                            : _muted(context),
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                ],
+                                if (item == null ||
+                                    immersive ||
+                                    MediaQuery.sizeOf(context).height <= 570)
+                                  Text(
+                                    item == null
+                                        ? '$total / $total'
+                                        : '${index + 1} / $total',
+                                    style: TextStyle(
+                                      color: immersive
+                                          ? Colors.white
+                                          : _ink(context),
+                                      fontSize: 13,
+                                    ),
+                                  ),
                               ],
-                            ],
+                            ),
                           ),
                         ),
                       ),
@@ -7043,24 +7396,56 @@ class _ReviewScreenState extends State<ReviewScreen>
                                   scale: 1 + progress * 0.2,
                                   child: _glassIcon(
                                     tooltip: '待删除队列',
-                                    icon: Icons.delete_outline_rounded,
+                                    icon: Icons.inbox_outlined,
                                     onPressed: busy
                                         ? null
                                         : () async {
                                             await Navigator.push(
                                               context,
                                               MaterialPageRoute(
-                                                builder: (_) =>
-                                                    QueueScreen(widget.app),
+                                                builder: (_) => QueueScreen(
+                                                  widget.app,
+                                                  onRemoved: _confirmedRemoval,
+                                                ),
                                               ),
                                             );
-                                            final latestCount =
-                                                (await widget.app.store.queue())
-                                                    .length;
-                                            if (mounted) {
-                                              setState(
-                                                () => queueCount = latestCount,
-                                              );
+                                            final latest = await widget
+                                                .app
+                                                .store
+                                                .queue();
+                                            if (!mounted) return;
+                                            final marks = {
+                                              for (final row in latest)
+                                                row['media_id']: row,
+                                            };
+                                            final changed =
+                                                latest.length != queueCount ||
+                                                undoHistory.any(
+                                                  (entry) =>
+                                                      entry.snapshot.queuedAt !=
+                                                          null &&
+                                                      marks[entry
+                                                              .item
+                                                              .id]?['marked_at'] !=
+                                                          entry
+                                                              .snapshot
+                                                              .queuedAt,
+                                                );
+                                            setState(() {
+                                              queueCount = latest.length;
+                                              undoHistory.removeWhere((entry) {
+                                                final stamp =
+                                                    entry.snapshot.queuedAt;
+                                                if (stamp == null) return false;
+                                                final row =
+                                                    marks[entry.item.id];
+                                                return row == null ||
+                                                    row['marked_at'] != stamp ||
+                                                    row['status'] != 'queued';
+                                              });
+                                            });
+                                            if (changed) {
+                                              await _realignAfterQueue();
                                             }
                                           },
                                     diameter: 44,
@@ -7110,6 +7495,41 @@ class _ReviewScreenState extends State<ReviewScreen>
                           ],
                         ),
                       ),
+                      if (!immersive &&
+                          item != null &&
+                          MediaQuery.sizeOf(context).height > 570)
+                        Positioned(
+                          left: 6,
+                          right: 4,
+                          bottom: 144,
+                          child: Row(
+                            children: [
+                              Text(
+                                '${index + 1} / $total',
+                                style: TextStyle(
+                                  color: _ink(context),
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const Spacer(),
+                              SizedBox(
+                                width: 44,
+                                height: 36,
+                                child: IconButton(
+                                  tooltip: '返回网格',
+                                  padding: EdgeInsets.zero,
+                                  onPressed: busy ? null : _requestExit,
+                                  icon: Icon(
+                                    Icons.grid_view_rounded,
+                                    color: _muted(context),
+                                    size: 18,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       if (!immersive)
                         Positioned(
                           left: 0,
@@ -7124,7 +7544,7 @@ class _ReviewScreenState extends State<ReviewScreen>
                           left: 2,
                           right: 2,
                           bottom: MediaQuery.sizeOf(context).height > 570
-                              ? (immersive ? 68 : 149)
+                              ? (immersive ? 68 : (item.type == 2 ? 218 : 190))
                               : null,
                           top: MediaQuery.sizeOf(context).height > 570
                               ? null
@@ -7212,8 +7632,13 @@ class _ReviewScreenState extends State<ReviewScreen>
                                 key: const Key('sky-mark-delete'),
                                 style: FilledButton.styleFrom(
                                   minimumSize: const Size.fromHeight(50),
-                                  backgroundColor: _skyBlue,
-                                  foregroundColor: Colors.white,
+                                  shape: const StadiumBorder(),
+                                  backgroundColor: immersive
+                                      ? Colors.white
+                                      : _skyBlue,
+                                  foregroundColor: immersive
+                                      ? _primaryLabel
+                                      : Colors.white,
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 10,
                                   ),
@@ -7303,7 +7728,12 @@ class _ReviewScreenState extends State<ReviewScreen>
     onPressed: onPressed,
     diameter: diameter,
     iconSize: iconSize,
-    color: color,
+    color: immersive
+        ? Colors.black45
+        : color == _appleGlass
+        ? _card(context)
+        : color,
+    foregroundColor: immersive ? Colors.white : _ink(context),
   );
 }
 
@@ -7725,7 +8155,8 @@ class _MediaViewState extends State<MediaView> {
 }
 
 class QueueScreen extends StatefulWidget {
-  const QueueScreen(this.app, {super.key});
+  const QueueScreen(this.app, {super.key, this.onRemoved});
+  final void Function(Set<String>)? onRemoved;
   final CleanerState app;
 
   @override
@@ -7734,6 +8165,9 @@ class QueueScreen extends StatefulWidget {
 
 class _QueueScreenState extends State<QueueScreen> {
   List<Map<String, Object?>> rows = [];
+  int loadRevision = 0;
+  bool checking = true;
+  final unavailable = <String>{};
   final selected = <String>{};
   bool large = false;
   String? focused;
@@ -7918,17 +8352,53 @@ class _QueueScreenState extends State<QueueScreen> {
   }
 
   Future<void> _load() async {
+    final revision = ++loadRevision;
     final latest = await widget.app.store.queue();
-    if (mounted) {
-      setState(() {
-        rows = latest;
-        final ids = rows.map((r) => r['media_id'] as String).toSet();
-        selected.retainAll(ids);
-        if (!ids.contains(focused)) focused = ids.firstOrNull;
-      });
-      unawaited(_loadSizes());
+    final hidden = <String>{};
+    for (var start = 0; start < latest.length; start += 12) {
+      if (!mounted || revision != loadRevision) return;
+      await Future.wait(
+        latest.skip(start).take(12).map((row) async {
+          final id = row['media_id'] as String;
+          if (await widget.app.media.readable(id) == null) hidden.add(id);
+        }),
+      );
     }
+    if (!mounted || revision != loadRevision) return;
+    setState(() {
+      checking = false;
+      unavailable
+        ..clear()
+        ..addAll(hidden);
+      rows = latest.where((r) => !hidden.contains(r['media_id'])).toList();
+      final ids = rows.map((r) => r['media_id'] as String).toSet();
+      selected.retainAll(ids);
+      if (!ids.contains(focused)) focused = ids.firstOrNull;
+    });
+    unawaited(_loadSizes());
   }
+
+  Widget _unavailableNotice() => Material(
+    color: _card(context),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              '${unavailable.length} 项暂不可读，已跳过',
+              style: TextStyle(color: _muted(context), fontSize: 12),
+            ),
+          ),
+          TextButton(onPressed: busy ? null : _load, child: const Text('重试')),
+          TextButton(
+            onPressed: busy ? null : () => _restore(unavailable.toList()),
+            child: const Text('移出队列'),
+          ),
+        ],
+      ),
+    ),
+  );
 
   Future<bool> _restore(Iterable<String> ids) async {
     if (busy) return false;
@@ -7948,8 +8418,12 @@ class _QueueScreenState extends State<QueueScreen> {
   }
 
   Future<void> _openPreview(String id) async {
-    final asset = await widget.app.media.get(id);
-    if (asset == null || !mounted) return;
+    final asset = await widget.app.media.readable(id);
+    if (!mounted) return;
+    if (asset == null) {
+      await _load();
+      return;
+    }
     final media = _mediaRecordFromAsset(id, asset);
     final itemIds = rows.map((row) => row['media_id'] as String).toList();
     final initialIndex = itemIds.indexOf(id);
@@ -7974,21 +8448,50 @@ class _QueueScreenState extends State<QueueScreen> {
     if (busy) return false;
     final ids = targets.toSet().toList();
     if (ids.isEmpty) return false;
-    if (ids.length > 1 && widget.app.protectFavorites) {
-      setState(() => busy = true);
-      try {
-        final excluded = await widget.app.protectedIds(ids);
-        if (!mounted) return false;
-        if (ids.any(excluded.contains)) {
-          setState(() => selected.removeAll(excluded));
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('已取消勾选收藏或不可访问的项目，请核对后再继续。')),
-          );
-          return false;
-        }
-      } finally {
-        if (mounted) setState(() => busy = false);
+    setState(() => busy = true);
+    try {
+      final marked = (await widget.app.store.queue())
+          .map((r) => r['media_id'])
+          .toSet();
+      final missing = <String>{};
+      final favorites = <String>{};
+      final guard = ids.length > 1 && widget.app.protectFavorites;
+      final local = guard ? await widget.app.store.favoriteIds() : <String>{};
+      for (var start = 0; start < ids.length; start += 12) {
+        await Future.wait(
+          ids.skip(start).take(12).map((id) async {
+            final asset = await widget.app.media.readable(id);
+            if (!marked.contains(id) || asset == null) {
+              missing.add(id);
+            } else if (guard && (asset.isFavorite || local.contains(id))) {
+              favorites.add(id);
+            }
+          }),
+        );
       }
+      if (!mounted) return false;
+      if (missing.isNotEmpty || favorites.isNotEmpty) {
+        selected
+          ..removeAll(missing)
+          ..removeAll(favorites);
+        if (missing.isNotEmpty) await _load();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                [
+                  if (favorites.isNotEmpty) '已跳过 ${favorites.length} 项收藏',
+                  if (missing.isNotEmpty) '${missing.length} 项已移除或暂不可读',
+                  '请核对后继续',
+                ].join('，'),
+              ),
+            ),
+          );
+        }
+        return false;
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
     }
     final usesTrash = await widget.app.media.usesRecoverableTrash();
     if (!mounted) return false;
@@ -8051,6 +8554,11 @@ class _QueueScreenState extends State<QueueScreen> {
         widget.app.store,
         ids,
       );
+      final removed = result.entries
+          .where((e) => e.value == 'confirmedRemoved')
+          .map((e) => e.key)
+          .toSet();
+      if (removed.isNotEmpty) widget.onRemoved?.call(removed);
       await widget.app.refresh();
       await _load();
       if (!mounted) return false;
@@ -8072,7 +8580,7 @@ class _QueueScreenState extends State<QueueScreen> {
       await showAdaptiveDialog<void>(
         context: context,
         builder: (context) => AlertDialog.adaptive(
-          title: const Text('清理完成'),
+          title: Text(removedIds.isEmpty ? '未删除任何项目' : '清理完成'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -8099,12 +8607,13 @@ class _QueueScreenState extends State<QueueScreen> {
                   child: Text('$unknownSizes 项未能取得文件大小'),
                 ),
               const SizedBox(height: 14),
-              Text(
-                usesTrash
-                    ? '媒体已移入系统最近删除/回收站，实际空间将在系统彻底清理后释放。'
-                    : '媒体已从设备删除，系统存储统计可能需要片刻刷新。',
-                style: const TextStyle(color: _secondaryLabel),
-              ),
+              if (removedIds.isNotEmpty)
+                Text(
+                  usesTrash
+                      ? '媒体已移入系统最近删除/回收站，实际空间将在系统彻底清理后释放。'
+                      : '媒体已从设备删除，系统存储统计可能需要片刻刷新。',
+                  style: const TextStyle(color: _secondaryLabel),
+                ),
               if ((counts['cancelled'] ?? 0) > 0 ||
                   (counts['missing'] ?? 0) > 0 ||
                   (counts['unknown'] ?? 0) > 0)
@@ -8126,7 +8635,7 @@ class _QueueScreenState extends State<QueueScreen> {
           ],
         ),
       );
-      return true;
+      return removedIds.isNotEmpty;
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -8145,63 +8654,79 @@ class _QueueScreenState extends State<QueueScreen> {
     appBar: _UnifiedAppBar(
       title: '待删除队列',
       actions: [
-        Padding(
-          padding: const EdgeInsets.only(right: 10),
-          child: Center(
-            child: _GlassSurface(
-              radius: 18,
-              child: TextButton(
-                onPressed: rows.isEmpty || busy
-                    ? null
-                    : () => setState(() {
-                        if (selected.length == rows.length) {
-                          selected.clear();
-                        } else {
-                          selected.addAll(
-                            rows.map((row) => row['media_id'] as String),
-                          );
-                        }
-                      }),
-                style: TextButton.styleFrom(foregroundColor: _skyBlue),
-                child: Text(
-                  rows.isNotEmpty && selected.length == rows.length
-                      ? '取消全选'
-                      : '全选',
+        if (rows.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(right: 10),
+            child: Center(
+              child: _GlassSurface(
+                radius: 18,
+                child: TextButton(
+                  onPressed: rows.isEmpty || busy
+                      ? null
+                      : () => setState(() {
+                          if (selected.length == rows.length) {
+                            selected.clear();
+                          } else {
+                            selected.addAll(
+                              rows.map((row) => row['media_id'] as String),
+                            );
+                          }
+                        }),
+                  style: TextButton.styleFrom(foregroundColor: _skyBlue),
+                  child: Text(
+                    rows.isNotEmpty && selected.length == rows.length
+                        ? '取消全选'
+                        : '全选',
+                  ),
                 ),
               ),
             ),
           ),
-        ),
       ],
     ),
     body: Column(
       children: [
+        if (unavailable.isNotEmpty && rows.isEmpty)
+          Padding(
+            padding: EdgeInsets.only(top: _appHeaderInset(context)),
+            child: _unavailableNotice(),
+          ),
         Expanded(
-          child: rows.isEmpty
+          child: checking
+              ? const Center(child: CircularProgressIndicator())
+              : rows.isEmpty
               ? Padding(
                   padding: EdgeInsets.only(top: _appHeaderInset(context)),
-                  child: const Center(
+                  child: Center(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(
-                          Icons.delete_outline,
-                          size: 66,
+                        const Icon(
+                          Icons.inbox_outlined,
+                          size: 56,
                           color: _tertiaryLabel,
                         ),
-                        SizedBox(height: 16),
+                        const SizedBox(height: 16),
                         Text(
-                          '还没有待删除的照片',
-                          style: TextStyle(
+                          unavailable.isNotEmpty ? '暂无可复核的项目' : '还没有待删除的照片',
+                          style: const TextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
-                        SizedBox(height: 6),
+                        const SizedBox(height: 8),
                         Text(
-                          '上滑只会先加入队列，不会直接删除。',
-                          style: TextStyle(color: _secondaryLabel),
+                          unavailable.isNotEmpty
+                              ? '移出队列只取消标记，不会删除原件。'
+                              : '上滑只会先加入队列，不会直接删除。',
+                          style: TextStyle(color: _muted(context)),
                         ),
+                        const SizedBox(height: 22),
+                        if (Navigator.canPop(context))
+                          FilledButton(
+                            onPressed: () => Navigator.maybePop(context),
+                            child: const Text('继续整理'),
+                          ),
                       ],
                     ),
                   ),
@@ -8414,53 +8939,55 @@ class _QueueScreenState extends State<QueueScreen> {
                   ],
                 ),
         ),
-        SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (rows.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: Text(
-                      '仅删除勾选的项目，系统会再次确认',
-                      style: TextStyle(fontSize: 12, color: _muted(context)),
+        if (rows.isNotEmpty && unavailable.isNotEmpty) _unavailableNotice(),
+        if (rows.isNotEmpty)
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (rows.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Text(
+                        '仅删除勾选的项目，系统会再次确认',
+                        style: TextStyle(fontSize: 12, color: _muted(context)),
+                      ),
                     ),
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 2,
+                        child: _GlassActionButton(
+                          buttonKey: const Key('queue-restore-selected'),
+                          icon: Icons.undo_rounded,
+                          label: '保留 ${selected.length} 项',
+                          onPressed: busy || selected.isEmpty
+                              ? null
+                              : () => _restore(selected.toList()),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        flex: 3,
+                        child: _GlassActionButton(
+                          buttonKey: const Key('queue-delete-selected'),
+                          icon: Icons.delete_outline_rounded,
+                          label: busy ? '等待系统处理…' : '删除 ${selected.length} 项',
+                          foregroundColor: _systemRed,
+                          onPressed: busy || selected.isEmpty
+                              ? null
+                              : () => _process(selected),
+                        ),
+                      ),
+                    ],
                   ),
-                Row(
-                  children: [
-                    Expanded(
-                      flex: 2,
-                      child: _GlassActionButton(
-                        buttonKey: const Key('queue-restore-selected'),
-                        icon: Icons.undo_rounded,
-                        label: '保留 ${selected.length} 项',
-                        onPressed: busy || selected.isEmpty
-                            ? null
-                            : () => _restore(selected.toList()),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      flex: 3,
-                      child: _GlassActionButton(
-                        buttonKey: const Key('queue-delete-selected'),
-                        icon: Icons.delete_outline_rounded,
-                        label: busy ? '等待系统处理…' : '删除 ${selected.length} 项',
-                        foregroundColor: _systemRed,
-                        onPressed: busy || selected.isEmpty
-                            ? null
-                            : () => _process(selected),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
+                ],
+              ),
             ),
           ),
-        ),
       ],
     ),
   );
@@ -8505,6 +9032,7 @@ class _QueuePreviewScreenState extends State<QueuePreviewScreen>
   int browseDirection = 1;
   bool zoomed = false;
   bool busy = false;
+  final invalidIds = <String>{};
   bool videoControlInteracting = false;
 
   @override
@@ -8531,7 +9059,7 @@ class _QueuePreviewScreenState extends State<QueuePreviewScreen>
   }
 
   Future<MediaRecord?> _record(String id) => records.putIfAbsent(id, () async {
-    final asset = await widget.media.get(id);
+    final asset = await widget.media.readable(id);
     return asset == null ? null : _mediaRecordFromAsset(id, asset);
   });
 
@@ -8643,6 +9171,14 @@ class _QueuePreviewScreenState extends State<QueuePreviewScreen>
     setState(() => busy = true);
     try {
       final id = ids[index];
+      if (!keep && await widget.media.readable(id) == null) {
+        if (mounted) {
+          setState(() => invalidIds.add(id));
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('媒体已移除或暂不可读，请返回复核')));
+        }
+        return;
+      }
       final changed = await (keep
           ? widget.onKeepItem?.call(id) ?? widget.onKeep()
           : widget.onDeleteItem?.call(id) ?? widget.onDelete());
@@ -8666,7 +9202,9 @@ class _QueuePreviewScreenState extends State<QueuePreviewScreen>
 
   Widget _media(String id, {bool autoplay = true}) =>
       FutureBuilder<MediaRecord?>(
-        future: _record(id),
+        future: invalidIds.contains(id)
+            ? Future<MediaRecord?>.value()
+            : _record(id),
         builder: (context, snapshot) {
           final item = snapshot.data;
           if (item == null) {
@@ -8761,6 +9299,8 @@ class _QueuePreviewScreenState extends State<QueuePreviewScreen>
                     alignment: Alignment.topLeft,
                     child: _GlassIconButton(
                       buttonKey: const Key('queue-preview-back'),
+                      color: Colors.black45,
+                      foregroundColor: Colors.white,
                       tooltip: '返回待删除列表',
                       icon: Icons.arrow_back_ios_new_rounded,
                       onPressed: busy
@@ -8773,6 +9313,7 @@ class _QueuePreviewScreenState extends State<QueuePreviewScreen>
                   Align(
                     alignment: Alignment.topCenter,
                     child: _GlassSurface(
+                      color: Colors.black45,
                       radius: 18,
                       padding: const EdgeInsets.symmetric(
                         horizontal: 13,
@@ -8782,6 +9323,7 @@ class _QueuePreviewScreenState extends State<QueuePreviewScreen>
                         '${index + 1} / ${ids.length}',
                         key: const Key('queue-preview-counter'),
                         style: const TextStyle(
+                          color: Colors.white,
                           fontSize: 14,
                           fontWeight: FontWeight.w600,
                         ),
@@ -8796,6 +9338,7 @@ class _QueuePreviewScreenState extends State<QueuePreviewScreen>
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           _GlassSurface(
+                            color: Colors.black45,
                             radius: 20,
                             padding: const EdgeInsets.symmetric(
                               horizontal: 14,
@@ -8804,11 +9347,17 @@ class _QueuePreviewScreenState extends State<QueuePreviewScreen>
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: const [
-                                Icon(Icons.keyboard_arrow_down_rounded),
+                                Icon(
+                                  Icons.keyboard_arrow_down_rounded,
+                                  color: Colors.white,
+                                ),
                                 SizedBox(width: 5),
                                 Text(
                                   '左右滑动浏览 · 下滑返回',
-                                  style: TextStyle(fontWeight: FontWeight.w600),
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
                               ],
                             ),
@@ -8833,7 +9382,8 @@ class _QueuePreviewScreenState extends State<QueuePreviewScreen>
                                   icon: Icons.delete_outline_rounded,
                                   label: '删除此项',
                                   foregroundColor: _systemRed,
-                                  onPressed: busy
+                                  onPressed:
+                                      busy || invalidIds.contains(ids[index])
                                       ? null
                                       : () => _act(keep: false),
                                 ),
@@ -8860,12 +9410,12 @@ class SettingsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    extendBodyBehindAppBar: true,
+    extendBodyBehindAppBar: false,
     appBar: const _UnifiedAppBar(title: '设置'),
     body: AnimatedBuilder(
       animation: app,
       builder: (context, _) => ListView(
-        padding: EdgeInsets.fromLTRB(16, _appHeaderInset(context) + 8, 16, 28),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
         children: [
           _SkySettings(app),
           const SizedBox(height: 12),
@@ -8885,51 +9435,28 @@ class SettingsScreen extends StatelessWidget {
                     '修改后只影响之后的操作，已有标记会保留。',
                     style: TextStyle(color: _secondaryLabel),
                   ),
-                  const SizedBox(height: 20),
-                  SizedBox(
-                    width: double.infinity,
-                    child: SegmentedButton<DownSwipeAction>(
-                      style: ButtonStyle(
-                        side: const WidgetStatePropertyAll(
-                          BorderSide(color: _separator, width: 0.5),
-                        ),
-                        backgroundColor: WidgetStateProperty.resolveWith(
-                          (states) => states.contains(WidgetState.selected)
-                              ? _systemBlue
-                              : Colors.transparent,
-                        ),
-                        foregroundColor: WidgetStateProperty.resolveWith(
-                          (states) => states.contains(WidgetState.selected)
-                              ? Colors.white
-                              : _ink(context),
-                        ),
-                        textStyle: const WidgetStatePropertyAll(
-                          TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
-                        ),
-                      ),
-                      segments: const [
-                        ButtonSegment(
-                          value: DownSwipeAction.undo,
-                          label: Text('撤回'),
-                        ),
-                        ButtonSegment(
-                          value: DownSwipeAction.none,
-                          label: Text('无'),
-                        ),
-                        ButtonSegment(
-                          value: DownSwipeAction.pending,
-                          label: Text('待定'),
-                        ),
-                        ButtonSegment(
-                          value: DownSwipeAction.returnToAlbum,
-                          label: Text('返回相册'),
-                        ),
-                      ],
-                      selected: {app.downAction},
-                      onSelectionChanged: (values) =>
-                          app.setDownAction(values.first),
+                  const SizedBox(height: 8),
+                  for (final action in [
+                    DownSwipeAction.undo,
+                    DownSwipeAction.none,
+                    DownSwipeAction.pending,
+                    DownSwipeAction.returnToAlbum,
+                  ])
+                    ListTile(
+                      key: ValueKey('down-action-${action.name}'),
+                      contentPadding: EdgeInsets.zero,
+                      selected: app.downAction == action,
+                      title: Text(switch (action) {
+                        DownSwipeAction.undo => '撤回上一步',
+                        DownSwipeAction.none => '不执行操作',
+                        DownSwipeAction.pending => '标为待定',
+                        DownSwipeAction.returnToAlbum => '返回相册',
+                      }, style: TextStyle(fontSize: 15, color: _ink(context))),
+                      trailing: app.downAction == action
+                          ? Icon(Icons.check_rounded, color: _accent(context))
+                          : null,
+                      onTap: () => app.setDownAction(action),
                     ),
-                  ),
                 ],
               ),
             ),
