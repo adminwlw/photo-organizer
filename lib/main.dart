@@ -4394,16 +4394,24 @@ class _SimilarPhotoGroupCardState extends State<_SimilarPhotoGroupCard>
 
   void _toggle(String id) {
     if (id == chosenKeeper?.id) return;
-    if (!selected.contains(id) &&
-        selected.length >= widget.group.items.length - 1) {
-      ScaffoldMessenger.of(context)
-        ..removeCurrentSnackBar()
-        ..showSnackBar(const SnackBar(content: Text('本组至少保留 1 张')));
-      return;
-    }
     setState(() {
       selected.contains(id) ? selected.remove(id) : selected.add(id);
     });
+  }
+
+  bool get allSelected => selected.length == widget.group.items.length;
+
+  void _toggleAll() {
+    setState(() {
+      if (allSelected) {
+        selected.clear();
+      } else {
+        // Explicitly selecting the whole group supersedes a comparison pick.
+        chosenKeeper = null;
+        selected.addAll(widget.group.items.map((item) => item.id));
+      }
+    });
+    updateKeepAlive();
   }
 
   void _toggleRest() {
@@ -4412,7 +4420,7 @@ class _SimilarPhotoGroupCardState extends State<_SimilarPhotoGroupCard>
         .map((item) => item.id)
         .toSet();
     setState(() {
-      if (rest.every(selected.contains)) {
+      if (!allSelected && rest.every(selected.contains)) {
         selected.removeAll(rest);
       } else {
         selected
@@ -4423,9 +4431,7 @@ class _SimilarPhotoGroupCardState extends State<_SimilarPhotoGroupCard>
   }
 
   Future<void> _queueSelected() async {
-    if (queueing ||
-        selected.isEmpty ||
-        selected.length >= widget.group.items.length) {
+    if (queueing || selected.isEmpty) {
       return;
     }
     final items = widget.group.items
@@ -4490,7 +4496,8 @@ class _SimilarPhotoGroupCardState extends State<_SimilarPhotoGroupCard>
   Widget build(BuildContext context) {
     super.build(context);
     final rest = widget.group.items.where((item) => item.id != keeper.id);
-    final allRestSelected = rest.every((item) => selected.contains(item.id));
+    final allRestSelected =
+        !allSelected && rest.every((item) => selected.contains(item.id));
     final columns = widget.group.items.length == 2 ? 2 : 3;
     final tileSize =
         ((MediaQuery.sizeOf(context).width - 64 - (columns - 1) * 8) / columns)
@@ -4528,12 +4535,41 @@ class _SimilarPhotoGroupCardState extends State<_SimilarPhotoGroupCard>
                     ],
                   ),
                 ),
-                TextButton(
-                  key: ValueKey(
-                    'similar-select-rest-${widget.group.items.first.id}',
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      TextButton(
+                        key: ValueKey(
+                          'similar-select-rest-${widget.group.items.first.id}',
+                        ),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                        ),
+                        onPressed: queueing ? null : _toggleRest,
+                        child: Text(
+                          allRestSelected ? '清空' : '选择其余 ${rest.length} 张',
+                        ),
+                      ),
+                      Container(
+                        height: 14,
+                        width: 1,
+                        color: _muted(context).withValues(alpha: .28),
+                      ),
+                      TextButton(
+                        key: ValueKey(
+                          'similar-select-all-${widget.group.sourceId}',
+                        ),
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(48, 44),
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                        ),
+                        onPressed: queueing ? null : _toggleAll,
+                        child: Text(allSelected ? '取消全选' : '全选'),
+                      ),
+                    ],
                   ),
-                  onPressed: queueing ? null : _toggleRest,
-                  child: Text(allRestSelected ? '清空' : '选择其余 ${rest.length} 张'),
                 ),
               ],
             ),
@@ -4581,7 +4617,7 @@ class _SimilarPhotoGroupCardState extends State<_SimilarPhotoGroupCard>
                               ),
                             ),
                           ),
-                        if (isKeeper)
+                        if (isKeeper && !isSelected)
                           Positioned(
                             left: 7,
                             bottom: 7,
@@ -4677,7 +4713,13 @@ class _SimilarPhotoGroupCardState extends State<_SimilarPhotoGroupCard>
                       ? null
                       : _queueSelected,
                   icon: const Icon(Icons.delete_outline_rounded),
-                  label: Text(queueing ? '正在加入…' : '加入待删除'),
+                  label: Text(
+                    queueing
+                        ? '正在加入…'
+                        : allSelected
+                        ? '整组加入待删除 · ${selected.length} 张'
+                        : '加入待删除',
+                  ),
                 ),
               ),
           ],
@@ -6651,10 +6693,33 @@ class _ReviewScreenState extends State<ReviewScreen>
 
   Future<void> _act(ReviewAction action, {double velocity = 0}) async {
     if (busy || current == null) return;
-    if (action == ReviewAction.delete && (_lastSimilar || _lockedSimilar)) {
-      await _returnToCenter();
-      if (mounted) _showEdgeNotice(_lockedSimilar ? '已锁定保留这张照片' : '本组至少保留 1 张');
-      return;
+    if (action == ReviewAction.delete && _lockedSimilar) {
+      final lockedId = current!.id;
+      setState(() => busy = true);
+      try {
+        await _returnToCenter();
+        if (!mounted) return;
+        final confirmed = await showAdaptiveDialog<bool>(
+          context: context,
+          builder: (dialog) => AlertDialog.adaptive(
+            title: const Text('将锁定保留的照片加入待删除？'),
+            content: const Text('照片会进入待删除队列，稍后可以移出。'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialog, false),
+                child: const Text('取消'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(dialog, true),
+                child: const Text('加入待删除'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || confirmed != true || current?.id != lockedId) return;
+      } finally {
+        _finishBusy();
+      }
     }
     final previous = index;
     final actedItem = current!;
@@ -6762,7 +6827,8 @@ class _ReviewScreenState extends State<ReviewScreen>
       if (loadedItem != null && !widget.pendingOnly) {
         await widget.app.store.saveAnchor(widget.scope, loadedItem);
       }
-      if (widget.pendingOnly &&
+      if ((widget.pendingOnly ||
+              widget.similarGroup && action == ReviewAction.delete) &&
           total == 0 &&
           mounted &&
           Navigator.canPop(context)) {
@@ -7601,10 +7667,10 @@ class _ReviewScreenState extends State<ReviewScreen>
                             child: FittedBox(
                               fit: BoxFit.scaleDown,
                               child: Text(
-                                _lastSimilar
-                                    ? '已留好最后一张，可撤回或返回分组'
-                                    : _lockedSimilar
-                                    ? '已锁定保留 · 左右浏览其余照片'
+                                _lockedSimilar
+                                    ? '已锁定保留 · 上滑可重新选择'
+                                    : _lastSimilar
+                                    ? '本组最后一张 · 上滑也可加入待删除'
                                     : '左右浏览   ·   上滑待删除   ·   下滑${widget.pendingOnly ? "返回" : widget.app.downAction.label}',
                                 style: TextStyle(
                                   color: _muted(context),
@@ -7684,27 +7750,15 @@ class _ReviewScreenState extends State<ReviewScreen>
                                       ),
                                       onPressed: busy || item == null
                                           ? null
-                                          : _lastSimilar
-                                          ? _requestExit
-                                          : _lockedSimilar
-                                          ? null
                                           : () => _act(ReviewAction.delete),
-                                      icon: Icon(
-                                        _lastSimilar
-                                            ? Icons.check_rounded
-                                            : _lockedSimilar
-                                            ? Icons.lock_outline_rounded
-                                            : Icons.delete_outline_rounded,
+                                      icon: const Icon(
+                                        Icons.delete_outline_rounded,
                                         size: 20,
                                       ),
                                       label: FittedBox(
                                         fit: BoxFit.scaleDown,
                                         child: Text(
-                                          _lastSimilar
-                                              ? '返回分组'
-                                              : _lockedSimilar
-                                              ? '已锁定保留'
-                                              : '加入待删除',
+                                          _lockedSimilar ? '解锁并加入待删' : '加入待删除',
                                           maxLines: 1,
                                           style: const TextStyle(
                                             fontWeight: FontWeight.w700,

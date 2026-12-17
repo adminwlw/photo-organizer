@@ -1387,6 +1387,9 @@ void main() {
       );
       expect(find.text('使用技巧'), findsOneWidget);
       await tapStep(tester, find.text('相似照片怎么选'));
+      await tapStep(tester, find.text('全选'));
+      await tapStep(tester, find.text('模拟加入待删除'));
+      expect(find.textContaining('已模拟将 2 张照片全部加入待删除'), findsOneWidget);
       await tapStep(tester, find.text('选择其余 1 张'));
       await tapStep(tester, find.text('保留这张').last);
       expect(find.text('模拟加入待删除'), findsNothing);
@@ -3384,49 +3387,45 @@ void main() {
     expect(find.text('第 1 组 · 2 张'), findsOneWidget);
   });
 
-  testWidgets(
-    'a pair closes after a swipe, protects its last photo and reopens after restore',
-    (tester) async {
-      final store = SimilarReviewStore(database);
-      await tester.pumpWidget(
-        MaterialApp(
-          home: SimilarPhotosScreen(
-            CleanerState(store, SimilarMediaRepository()),
-          ),
+  testWidgets('a pair closes after a swipe and reopens after restore', (
+    tester,
+  ) async {
+    final store = SimilarReviewStore(database);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SimilarPhotosScreen(
+          CleanerState(store, SimilarMediaRepository()),
         ),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('similar-photo')));
-      await tester.pumpAndSettle();
-      final surface = find.byKey(const Key('review-gesture'));
-      await tester.drag(surface, const Offset(0, -260));
-      await tester.pumpAndSettle();
-      expect(store.waiting, {photo.id});
-      expect(find.text('返回分组'), findsOneWidget);
-      await tester.drag(surface, const Offset(0, -260));
-      await tester.pumpAndSettle();
-      expect(store.waiting, {photo.id});
-      await tester.tap(find.byKey(const Key('undo-control')));
-      await tester.pumpAndSettle();
-      expect(store.waiting, isEmpty);
-      await tester.tap(find.byKey(const Key('sky-mark-delete')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('返回分组'));
-      await tester.pumpAndSettle();
-      expect(find.text('相似照片已整理完'), findsOneWidget);
-      expect(find.text('待删除 1 张'), findsOneWidget);
-      await tester.tap(find.text('查看待删除'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('queue-select-photo')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('queue-restore-selected')));
-      await tester.pumpAndSettle();
-      expect(store.waiting, isEmpty);
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
-      expect(find.text('第 1 组 · 2 张'), findsOneWidget);
-    },
-  );
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('similar-photo')));
+    await tester.pumpAndSettle();
+    final surface = find.byKey(const Key('review-gesture'));
+    await tester.drag(surface, const Offset(0, -260));
+    await tester.pumpAndSettle();
+    expect(store.waiting, {photo.id});
+    expect(find.text('加入待删除'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('undo-control')));
+    await tester.pumpAndSettle();
+    expect(store.waiting, isEmpty);
+    await tester.tap(find.byKey(const Key('sky-mark-delete')));
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('相似照片已整理完'), findsOneWidget);
+    expect(find.text('待删除 1 张'), findsOneWidget);
+    await tester.tap(find.text('查看待删除'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('queue-select-photo')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('queue-restore-selected')));
+    await tester.pumpAndSettle();
+    expect(store.waiting, isEmpty);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('第 1 组 · 2 张'), findsOneWidget);
+  });
 
   testWidgets(
     'queue updates only outstanding members, animated removal and undo retain other cards',
@@ -3469,15 +3468,122 @@ void main() {
         find.byKey(const ValueKey('similar-select-third-photo')),
       );
       await tester.pumpAndSettle();
-      expect(find.text('本组至少保留 1 张'), findsOneWidget);
+      expect(find.text('整组加入待删除 · 2 张'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('similar-queue-next-photo')));
       await tester.pumpAndSettle();
-      expect(store.waiting, {photo.id, nextPhoto.id});
+      expect(store.waiting, {photo.id, nextPhoto.id, thirdPhoto.id});
       expect(find.byKey(const ValueKey('similar-next-photo')), findsNothing);
       expect(
         find.byKey(const ValueKey('similar-fourth-photo')),
         findsOneWidget,
       );
+    },
+  );
+
+  testWidgets(
+    'select all and select the rest stay separate, including after comparing',
+    (tester) async {
+      final store = SimilarReviewStore(database);
+      tester.view.devicePixelRatio = 2;
+      tester.view.physicalSize = const Size(640, 1472);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SimilarPhotosScreen(
+            CleanerState(store, SimilarMediaRepository()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('双图对比'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('keep-next-photo')));
+      await tester.pumpAndSettle();
+      expect(find.text('锁定保留'), findsOneWidget);
+      final all = find.byKey(const ValueKey('similar-select-all-photo'));
+      await tester.tap(all);
+      await tester.pumpAndSettle();
+      expect(find.text('锁定保留'), findsNothing);
+      expect(find.text('推荐保留'), findsNothing);
+      expect(find.text('整组加入待删除 · 2 张'), findsOneWidget);
+      expect(store.waiting, isEmpty);
+      await tester.tap(find.text('选择其余 1 张'));
+      await tester.pumpAndSettle();
+      expect(find.text('已选择 1 张 · 2.0 MB'), findsOneWidget);
+      await tester.tap(all);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('取消全选'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('similar-queue-photo')), findsNothing);
+      await tester.tap(all);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('similar-queue-photo')));
+      await tester.pumpAndSettle();
+      expect(store.waiting, {photo.id, nextPhoto.id});
+      expect(find.text('待删除 2 张'), findsOneWidget);
+      expect(find.text('相似照片已整理完'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'two upward swipes can queue a whole pair, including the last photo',
+    (tester) async {
+      final store = SimilarReviewStore(database);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SimilarPhotosScreen(
+            CleanerState(store, SimilarMediaRepository()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('similar-photo')));
+      await tester.pumpAndSettle();
+      final surface = find.byKey(const Key('review-gesture'));
+      await tester.drag(surface, const Offset(0, -260));
+      await tester.pumpAndSettle();
+      expect(store.waiting, {photo.id});
+      expect(find.text('加入待删除'), findsOneWidget);
+      await tester.drag(surface, const Offset(0, -260));
+      await tester.pumpAndSettle();
+      expect(find.byType(ReviewScreen), findsNothing);
+      expect(find.text('待删除 2 张'), findsOneWidget);
+      expect(store.waiting, {photo.id, nextPhoto.id});
+    },
+  );
+
+  testWidgets(
+    'explicit keeper can be unlocked in preview without auto-queuing a cancellation',
+    (tester) async {
+      final store = SimilarReviewStore(database);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SimilarPhotosScreen(
+            CleanerState(store, SimilarMediaRepository()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('双图对比'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('keep-next-photo')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('similar-next-photo')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('解锁并加入待删'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(store.waiting, isEmpty);
+      await tester.drag(
+        find.byKey(const Key('review-gesture')),
+        const Offset(0, -260),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('加入待删除'));
+      await tester.pumpAndSettle();
+      expect(store.waiting, {nextPhoto.id});
     },
   );
 

@@ -42,6 +42,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   );
   bool _busy = false, _practiced = false, _zoom = false, _other = false;
   int _current = 2;
+  bool _wholeGroup = false;
   int? _keeper;
   final _items = [..._examples];
   final _checked = {2, 8};
@@ -71,7 +72,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   void _reset() {
     _demo.reset();
     _drag = 0;
-    _practiced = _zoom = _other = false;
+    _practiced = _zoom = _wholeGroup = _other = false;
     _current = 2;
     _result = null;
     _keeper = null;
@@ -584,9 +585,9 @@ class _OnboardingScreenState extends State<OnboardingScreen>
       _Lesson.down => ('下滑', '，撤回上一步', '默认下滑能撤回刚才的标记。\n系统确认删除后，不能用这个手势恢复。'),
       _Lesson.review => ('选好后，', '再确认', '在「待删除」里勾选要删除的照片。\n系统确认后只删选中的，其余留在这里。'),
       _Lesson.compare => (
-        '先选一张，',
-        '留下来',
-        '点「双图对比」选好保留项，再选择其余照片。\n想全部留下，点「忽略此组」。',
+        '相似照片，',
+        '由你取舍',
+        '想留一张，点「选择其余」。想整组待删，点「全选」。\n全部留下，点「忽略此组」。',
       ),
       _ => ('下次，', '从这里继续', '首页封面会显示当前进度对应的照片。\n点「继续整理」，就从这里接着看。'),
     };
@@ -599,7 +600,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
       _Lesson.down when _pending => '向下滑动照片，试着标记待定',
       _Lesson.down => _canUndo ? '向下滑动照片，或点左下角的撤回按钮' : '试着点左下角的撤回按钮',
       _Lesson.review => '这里只是练习，不会删除真实照片',
-      _Lesson.compare => '选好保留项后，其余照片不会自动勾选',
+      _Lesson.compare => '全选后仍需点「加入待删除」并复核',
       _ => '不用从第一张重新开始',
     };
     final reset = isReview || pair || _practiced;
@@ -1438,7 +1439,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
           Icons.filter_none_rounded,
           _blue,
           '相似照片怎么选',
-          '先定好要留下的那一张',
+          '留一张、全选或忽略整组',
           () => _go(_Lesson.compare),
         ),
         _row(
@@ -1580,11 +1581,12 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   }
 
   void _addOther() => setState(() {
-    _other = false;
-    _result = '已模拟加入 1 张，保留的照片仍在相册里';
+    _result = _wholeGroup ? '已模拟将 2 张照片全部加入待删除' : '已模拟加入 1 张，保留的照片仍在相册里';
+    _wholeGroup = _other = false;
   });
   void _toggleOther() => setState(() {
-    _other = !_other;
+    _other = !_other || _wholeGroup;
+    _wholeGroup = false;
     _result = _other ? '已选 1 张，保留项不会加入待删除' : null;
   });
   Widget _compare() => _art(
@@ -1614,7 +1616,16 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                   ),
                   TextButton(
                     onPressed: _toggleOther,
-                    child: Text(_other ? '清空' : '选择其余 1 张'),
+                    child: Text(_other && !_wholeGroup ? '清空' : '选择其余 1 张'),
+                  ),
+                  TextButton(
+                    onPressed: () => setState(() {
+                      _wholeGroup = !_wholeGroup;
+                      _other = _wholeGroup;
+                      _keeper = null;
+                      _result = _wholeGroup ? '已选 2 张，可以整组加入待删除' : null;
+                    }),
+                    child: Text(_wholeGroup ? '取消全选' : '全选'),
                   ),
                 ],
               ),
@@ -1626,7 +1637,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
         FittedBox(
           fit: BoxFit.scaleDown,
           child: Text(
-            '试着点另一张照片下方的「保留这张」',
+            '试试留下一张，或选中整组',
             style: TextStyle(color: _detail, fontSize: 14),
           ),
         ),
@@ -1636,7 +1647,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     height: 396,
   );
   Widget _choice(int i) {
-    final keep = (_keeper ?? 0) == i, locked = _keeper == i;
+    final keep = !_wholeGroup && (_keeper ?? 0) == i, locked = _keeper == i;
     return Expanded(
       child: Column(
         children: [
@@ -1665,7 +1676,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
             () {
               setState(() {
                 _keeper = i;
-                _other = false;
+                _other = _wholeGroup = false;
                 _result = '已锁定第 ${i + 1} 张，其余照片未勾选';
               });
             },
