@@ -1378,6 +1378,127 @@ void main() {
     },
   );
 
+  Finder sample(int photo, [int slot = 0]) =>
+      find.byKey(ValueKey('practice-current-$slot-photo-$photo'));
+  String? practiceCount(WidgetTester tester) =>
+      tester.widget<Text>(find.byKey(const Key('tutorial-count'))).data;
+  Future<void> practiceSwipe(WidgetTester tester, double x, double y) async {
+    await tester.drag(practice, Offset(x, y));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+    'tutorial marking follows the finger, locks the axis and cancels ambiguous drags',
+    (tester) async {
+      await beginPractice(tester);
+      await tapStep(tester, continueLesson);
+      final center = tester.getCenter(sample(0)).dx;
+      final right = tester.getCenter(sample(1, 1)).dx;
+      final drag = await tester.startGesture(tester.getCenter(practice));
+      await drag.moveBy(const Offset(-105, 0));
+      await tester.pump();
+      final moved = center - tester.getCenter(sample(0)).dx;
+      expect(moved, greaterThan(75));
+      expect(right - tester.getCenter(sample(1, 1)).dx, closeTo(moved, .1));
+      await drag.cancel();
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(sample(0)).dx, closeTo(center, .1));
+      await practiceSwipe(tester, -110, -110);
+      await practiceSwipe(tester, -37, 0);
+      expect(sample(0), findsOneWidget);
+      final swipe = await tester.startGesture(tester.getCenter(practice));
+      await swipe.moveBy(const Offset(-99, 0));
+      await swipe.moveBy(const Offset(0, -151));
+      await swipe.up();
+      await tester.pumpAndSettle();
+      expect(sample(1), findsOneWidget);
+      await practiceSwipe(tester, 123, 0);
+      expect(sample(0), findsOneWidget);
+      expect(practiceCount(tester), '0');
+    },
+  );
+
+  testWidgets(
+    'tutorial restores the actual marked photos after browsing in both lessons',
+    (tester) async {
+      await beginPractice(tester);
+      await tapStep(tester, continueLesson);
+      await practiceSwipe(tester, -125, 0);
+      expect(sample(1), findsOneWidget);
+      await practiceSwipe(tester, 0, -125);
+      expect(sample(5), findsOneWidget);
+      await practiceSwipe(tester, 125, 0);
+      expect(sample(0), findsOneWidget);
+      expect(practiceCount(tester), '1');
+      await practiceSwipe(tester, 0, -120);
+      await tapStep(tester, continueLesson);
+      expect(sample(5), findsOneWidget);
+      await practiceSwipe(tester, -121, 3);
+      expect(sample(4), findsOneWidget);
+      expect(practiceCount(tester), '2');
+      expect(find.byKey(const ValueKey('practice-undo-0')), findsOneWidget);
+      await practiceSwipe(tester, 0, 122);
+      expect(sample(0), findsOneWidget);
+      await practiceSwipe(tester, 123, 0);
+      expect(sample(9), findsOneWidget);
+      expect(practiceCount(tester), '1');
+      await practiceSwipe(tester, 0, 122);
+      expect(sample(1), findsOneWidget);
+      await practiceSwipe(tester, -123, 0);
+      expect(sample(5), findsOneWidget);
+      expect(practiceCount(tester), '0');
+    },
+  );
+
+  testWidgets(
+    'tutorial browsing leaves pending, return and no-action choices intact',
+    (tester) async {
+      final saved = <DownSwipeAction>[];
+      await beginPractice(tester, save: (action) async => saved.add(action));
+      await tapStep(tester, continueLesson);
+      await tapStep(tester, continueLesson);
+      Future<void> choose(DownSwipeAction action) =>
+          tapStep(tester, find.byKey(ValueKey('tutorial-down-${action.name}')));
+      await choose(DownSwipeAction.pending);
+      await practiceSwipe(tester, -115, 4);
+      expect(sample(1), findsOneWidget);
+      expect(practiceCount(tester), '0');
+      await practiceSwipe(tester, 1, 120);
+      expect(sample(5), findsOneWidget);
+      await practiceSwipe(tester, 122, 0);
+      expect(sample(0), findsOneWidget);
+      expect(practiceCount(tester), '1');
+      await choose(DownSwipeAction.none);
+      await practiceSwipe(tester, -120, 0);
+      await practiceSwipe(tester, 0, 120);
+      expect(sample(1), findsOneWidget);
+      expect(find.textContaining('照片保持原位'), findsOneWidget);
+      await choose(DownSwipeAction.returnToAlbum);
+      await practiceSwipe(tester, 115, 0);
+      expect(sample(9), findsOneWidget);
+      await practiceSwipe(tester, 0, 120);
+      expect(sample(9), findsNothing);
+      expect(find.textContaining('已回到示例相册'), findsOneWidget);
+      expect(saved, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'tutorial finishes quick horizontal and vertical actions before changing lessons',
+    (tester) async {
+      await beginPractice(tester);
+      await tapStep(tester, continueLesson);
+      await tester.drag(practice, const Offset(-110, 0));
+      await tester.pump(const Duration(milliseconds: 32));
+      await tester.drag(practice, const Offset(0, -119));
+      await tester.pump(const Duration(milliseconds: 32));
+      await tapStep(tester, continueLesson);
+      expect(find.byKey(const ValueKey('practice-undo-1')), findsOneWidget);
+      await practiceSwipe(tester, 0, 113);
+      expect(sample(1), findsOneWidget);
+    },
+  );
+
   testWidgets(
     'tutorial counts consecutive swipes during the settling animation but not a cancelled one',
     (tester) async {
@@ -1403,8 +1524,7 @@ void main() {
     (tester) async {
       await beginPractice(tester);
       await tapStep(tester, continueLesson);
-      String? count() =>
-          tester.widget<Text>(find.byKey(const Key('tutorial-count'))).data;
+      String? count() => practiceCount(tester);
       Future<void> swipe(double dy) async {
         await tester.drag(practice, Offset(0, dy));
         await tester.pumpAndSettle();
@@ -1509,6 +1629,9 @@ void main() {
         find.byKey(const ValueKey('tutorial-down-pending')),
       );
       await tester.ensureVisible(practice);
+      await practiceSwipe(tester, -122, 0);
+      expect(sample(1), findsOneWidget);
+      expect(practiceCount(tester), '0');
       await tester.drag(practice, const Offset(0, 120));
       await tester.pumpAndSettle();
       expect(find.textContaining('已加入待定'), findsOneWidget);

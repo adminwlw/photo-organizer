@@ -42,7 +42,16 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   late DownSwipeAction _savedDown = widget.downAction;
   late DownSwipeAction _downChoice = _savedDown;
   List<int> _deck = List.generate(12, (i) => i);
-  int _marked = 0, _trials = 0, _undoSeed = 1;
+  final _history = <int>[];
+  List<int> _undoSeed = const [0];
+  int _position = 0, _undoPosition = 0;
+  bool _returned = false;
+  Axis? _axis;
+  Offset _intent = Offset.zero;
+  bool get _turning => _browse || _axis == Axis.horizontal;
+  bool get _canTurn => _browse || (_down ? !_returned : _canPractice);
+  List<int> get _available =>
+      _deck.where((id) => !_history.contains(id)).toList();
   bool _dragging = false;
   int _settlingStep = 0;
   bool _busy = false, _practiced = false, _zoom = false, _other = false;
@@ -74,8 +83,8 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   }
 
   void _reset() {
-    _restartPractice();
     _downChoice = _savedDown;
+    _restartPractice();
     _wholeGroup = _other = false;
     _result = null;
     _keeper = null;
@@ -87,14 +96,29 @@ class _OnboardingScreenState extends State<OnboardingScreen>
       ..addAll([2, 8]);
   }
 
-  void _go(_Lesson next) => setState(() {
-    if (next == _Lesson.mark) {
-      _deck = {_film[_current], ..._film, ..._examples}.toList();
+  void _go(_Lesson next) {
+    // A quick tap on Next should carry the last accepted swipe into the lesson.
+    if ((_browse || _page == _Lesson.mark) && _gestureProgress.isAnimating) {
+      _gestureProgress.stop();
+      _finishStep(_settlingStep);
     }
-    if (next == _Lesson.down) _undoSeed = _marked > 0 ? _marked : 1;
-    _reset();
-    _path.add(next);
-  });
+    setState(() {
+      if (next == _Lesson.mark) {
+        _deck = {
+          ..._film.skip(_current),
+          ..._film.take(_current),
+          ..._examples,
+        }.toList();
+      }
+      if (next == _Lesson.down) {
+        _undoSeed = _history.isEmpty ? [_deck.first] : List.of(_history);
+        _undoPosition = _history.isEmpty ? 0 : _position;
+      }
+      _path.add(next);
+      _reset();
+    });
+  }
+
   void _back() {
     if (_busy) return;
     if (_path.length == 1) {
@@ -102,17 +126,17 @@ class _OnboardingScreenState extends State<OnboardingScreen>
       return;
     }
     setState(() {
-      _reset();
       _path.removeLast();
+      _reset();
     });
   }
 
   void _tips() => setState(() {
-    _reset();
     while (_path.length > 1 && _page != _Lesson.tips) {
       _path.removeLast();
     }
     if (_page != _Lesson.tips) _path.add(_Lesson.tips);
+    _reset();
   });
   Future<void> _finish({bool defer = false}) async {
     if (_busy) return;
@@ -620,8 +644,8 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     final down = _page == _Lesson.down;
     final (first, second, body) = switch (_page) {
       _Lesson.browse => ('左右滑', '，翻看照片', '左滑看下一张，右滑看上一张。\n双击放大，仔细看看细节。'),
-      _Lesson.mark => ('上滑', '，加入待删除', '连续上滑，试着标记几张示例照片。\n这里只做练习，不会删除你的照片。'),
-      _Lesson.down => ('下滑', '，由你设置', '选一个动作，向下滑动照片试试。\n以后也可以在「我的」里修改。'),
+      _Lesson.mark => ('上滑', '，加入待删除', '左右滑动挑照片，向上滑动做标记。\n可以连续练习，不会删除你的照片。'),
+      _Lesson.down => ('下滑', '，由你设置', '左右滑动换照片，下滑试用所选动作。\n以后也可以在「我的」里修改。'),
       _Lesson.review => ('选好后，', '再确认', '在「待删除」里勾选要删除的照片。\n系统确认后只删选中的，其余留在这里。'),
       _Lesson.compare => (
         '相似照片，',
@@ -757,11 +781,11 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   bool get _canPractice =>
       _browse ||
       (!_down
-          ? _marked < _examples.length
+          ? _history.length < _examples.length
           : switch (_downChoice) {
-              DownSwipeAction.undo => _trials < _undoSeed,
-              DownSwipeAction.pending => _trials < _examples.length,
-              DownSwipeAction.returnToAlbum => _trials == 0,
+              DownSwipeAction.undo => _history.isNotEmpty,
+              DownSwipeAction.pending => _history.length < _examples.length,
+              DownSwipeAction.returnToAlbum => !_returned,
               DownSwipeAction.none => true,
             });
 
@@ -770,7 +794,15 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     _settlingStep = 0;
     _drag = 0;
     _dragging = _zoom = _practiced = false;
-    _trials = _marked = 0;
+    _axis = null;
+    _intent = Offset.zero;
+    _history.clear();
+    _position = 0;
+    _returned = false;
+    if (_down && _downChoice == DownSwipeAction.undo) {
+      _history.addAll(_undoSeed);
+      _position = _undoPosition;
+    }
     _result = null;
     _saveFailed = false;
     _current = 2;
@@ -820,8 +852,8 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                   onTap: _busy
                       ? null
                       : () => setState(() {
-                          _restartPractice();
                           _downChoice = action;
+                          _restartPractice();
                         }),
                   child: AnimatedContainer(
                     duration: _speed,
@@ -870,11 +902,11 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   // The same fractional position drives the filmstrip and all cards
   // during a user gesture and the final settling animation.
   Future<void> _settle(int steps) async {
-    if (_busy || !_canPractice) return;
+    if (_busy || !(_turning ? _canTurn : _canPractice)) return;
     _dragging = false;
     _settlingStep = steps;
     _drag = 0;
-    final idle = _down && _downChoice == DownSwipeAction.none;
+    final idle = !_turning && _down && _downChoice == DownSwipeAction.none;
     if (!_reduce) {
       try {
         final remaining = (steps - _gestureProgress.value).abs().clamp(
@@ -908,28 +940,40 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     setState(() {
       _settlingStep = 0;
       _gestureProgress.value = 0;
+      final horizontal = _turning;
+      _axis = null;
       if (steps == 0) return;
+      if (horizontal && !_browse) {
+        _position = (_position + steps) % _available.length;
+        return;
+      }
       _zoom = false;
       _practiced = true;
       if (_browse) {
         _current = (_current + steps) % _film.length;
         _result = '已切换照片，试试双击放大';
-      } else if (!_down) {
-        _marked++;
-        _result = _canPractice
-            ? '已标记 $_marked 张，继续上滑试试'
-            : '已练习 $_marked 张，还可以再来一轮';
+        return;
+      }
+      final photos = _available;
+      if (!_down || _downChoice == DownSwipeAction.pending) {
+        _history.add(photos[_position]);
+        _position %= photos.length - 1;
+        _result = _down
+            ? '已加入待定，稍后可以继续整理'
+            : _canPractice
+            ? '已标记 ${_history.length} 张，继续上滑试试'
+            : '已练习 ${_history.length} 张，还可以再来一轮';
+      } else if (_downChoice == DownSwipeAction.undo) {
+        final restored = _history.removeLast();
+        _position = _available.indexOf(restored);
+        _result = _history.isEmpty
+            ? '已全部撤回，原图仍在相册中'
+            : '已撤回 1 张，还能撤回 ${_history.length} 张';
+      } else if (_downChoice == DownSwipeAction.returnToAlbum) {
+        _returned = true;
+        _result = '已回到示例相册，没有更改照片';
       } else {
-        _trials++;
-        _result = switch (_downChoice) {
-          DownSwipeAction.undo =>
-            _trials == _undoSeed
-                ? '已全部撤回，原图仍在相册中'
-                : '已撤回 1 张，还能撤回 ${_undoSeed - _trials} 张',
-          DownSwipeAction.pending => '已加入待定，稍后可以继续整理',
-          DownSwipeAction.returnToAlbum => '已回到示例相册，没有更改照片',
-          DownSwipeAction.none => '照片保持原位，没有添加标记',
-        };
+        _result = '照片保持原位，没有添加标记';
       }
     });
   }
@@ -942,15 +986,17 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   }
 
   void _beginDrag(DragStartDetails details) {
-    if (_busy || !_canPractice) return;
-    // A second swipe acts on the next sample even when the previous
-    // photo is still settling into the counter.
+    if (_busy || !_canTurn) return;
+    // Finish an accepted vertical action before the next gesture can pick
+    // a photo. A horizontal drag never inherits vertical displacement.
     final finishPrevious = !_browse && _gestureProgress.isAnimating;
     _gestureProgress.stop();
     if (finishPrevious) {
       _finishStep(_settlingStep);
-      if (!_canPractice) return;
+      if (!_canTurn) return;
     }
+    _intent = Offset.zero;
+    _axis = _browse ? Axis.horizontal : null;
     _drag = _gestureProgress.value;
     _dragging = true;
     if (_zoom) setState(() => _zoom = false);
@@ -958,56 +1004,86 @@ class _OnboardingScreenState extends State<OnboardingScreen>
 
   void _move(DragUpdateDetails details) {
     if (!_dragging) return;
-    final delta = details.primaryDelta ?? 0;
+    var delta = details.delta;
+    if (_axis == null) {
+      _intent += delta;
+      final x = _intent.dx.abs(), y = _intent.dy.abs();
+      if (_intent.distance < 8) return;
+      if (x > y * 1.2) {
+        _axis = Axis.horizontal;
+      } else if (y > x * 1.2) {
+        _axis = Axis.vertical;
+      } else {
+        return;
+      }
+      delta = _intent;
+    }
+    if (!_turning && !_canPractice) return;
     _drag =
-        (_drag +
-                delta /
-                    (_browse
-                        ? -226
-                        : _down
-                        ? 202
-                        : -202))
-            .clamp(_browse ? -1.0 : 0.0, 1.0);
+        (_drag + (_turning ? -delta.dx / 226 : delta.dy / (_down ? 202 : -202)))
+            .clamp(_turning ? -1.0 : 0.0, 1.0);
     if (!_reduce) _gestureProgress.value = _drag;
   }
 
   void _endDrag(DragEndDetails details) {
     if (!_dragging) return;
-    final v = (details.primaryVelocity ?? 0) * (_down ? 1 : -1);
+    if (_axis == null || (!_turning && !_canPractice)) {
+      _dragging = false;
+      return;
+    }
+    final speed = details.velocity.pixelsPerSecond;
+    final v = _turning
+        ? -speed.dx
+        : _down
+        ? speed.dy
+        : -speed.dy;
     final fling = v.abs() > 480 && _drag.abs() > .055 && v.sign == _drag.sign;
     final commit = fling || (_drag.abs() >= .20 && v * _drag.sign > -500);
     unawaited(_settle(commit ? _drag.sign.toInt() : 0));
   }
 
   void _cancelDrag() {
-    if (_dragging) unawaited(_settle(0));
+    if (!_dragging) return;
+    _dragging = false;
+    if (_axis != null) unawaited(_settle(0));
   }
 
   Widget _gesture() {
     final horizontal = _browse;
-    final vertical = !horizontal && _canPractice;
-    return _art(
-      Listener(
-        onPointerCancel: (_) => _cancelDrag(),
-        child: GestureDetector(
-          key: const Key('tutorial-practice'),
-          behavior: HitTestBehavior.opaque,
-          dragStartBehavior: DragStartBehavior.down,
-          onHorizontalDragStart: horizontal ? _beginDrag : null,
-          onHorizontalDragUpdate: horizontal ? _move : null,
-          onHorizontalDragEnd: horizontal ? _endDrag : null,
-          onHorizontalDragCancel: horizontal ? _cancelDrag : null,
-          onVerticalDragStart: vertical ? _beginDrag : null,
-          onVerticalDragUpdate: vertical ? _move : null,
-          onVerticalDragEnd: vertical ? _endDrag : null,
-          onVerticalDragCancel: vertical ? _cancelDrag : null,
-          child: RepaintBoundary(
-            child: AnimatedBuilder(
-              animation: _gestureProgress,
-              builder: (_, _) => horizontal ? _carousel() : _stackPractice(),
-            ),
+    final practice = !horizontal && _canTurn;
+    final region = Listener(
+      onPointerCancel: (_) => _cancelDrag(),
+      child: GestureDetector(
+        key: const Key('tutorial-practice'),
+        behavior: HitTestBehavior.opaque,
+        dragStartBehavior: DragStartBehavior.down,
+        onHorizontalDragStart: horizontal ? _beginDrag : null,
+        onHorizontalDragUpdate: horizontal ? _move : null,
+        onHorizontalDragEnd: horizontal ? _endDrag : null,
+        onHorizontalDragCancel: horizontal ? _cancelDrag : null,
+        onPanStart: practice ? _beginDrag : null,
+        onPanUpdate: practice ? _move : null,
+        onPanEnd: practice ? _endDrag : null,
+        onPanCancel: practice ? _cancelDrag : null,
+        child: RepaintBoundary(
+          child: AnimatedBuilder(
+            animation: _gestureProgress,
+            builder: (_, _) => horizontal ? _carousel() : _stackPractice(),
           ),
         ),
+      ),
+    );
+    if (horizontal) return _art(region);
+    // Pan normally needs twice the distance of a one-axis drag. Match the
+    // enclosing scroll view's threshold on compact screens.
+    final media = MediaQuery.of(context);
+    final slop = media.gestureSettings.touchSlop ?? kTouchSlop;
+    return _art(
+      MediaQuery(
+        data: media.copyWith(
+          gestureSettings: DeviceGestureSettings(touchSlop: slop / 2),
+        ),
+        child: region,
       ),
     );
   }
@@ -1112,19 +1188,67 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     );
   }
 
+  // Cards on both sides travel the same distance as the central photo.
+  // Keep the counter, the undo affordance and the saved preference stationary.
+  List<Widget> _practiceStrip(
+    List<int> available,
+    int index,
+    double shift, {
+    double fade = 1,
+    bool sidesOnly = false,
+    double lift = 0,
+    double scale = 1,
+    double opacity = 1,
+    String layer = 'current',
+  }) {
+    final cards = <Widget>[];
+    for (final offset in [-2, 2, -1, 1, 0]) {
+      if (offset == 0 && sidesOnly) continue;
+      final slot = offset - shift;
+      if (slot.abs() > 1.5) continue;
+      final photo = available[(index + offset) % available.length];
+      final side = Curves.easeInOut.transform(slot.abs().clamp(0.0, 1.0));
+      final front = offset == 0;
+      cards.add(
+        Positioned(
+          key: ValueKey('practice-$layer-$offset'),
+          left: 81 + 226 * slot,
+          top: 80 + (front ? lift : 0),
+          width: 228,
+          height: 292,
+          child: Transform.scale(
+            scale: (1 - .215 * side) * (front ? scale : 1),
+            child: Transform.rotate(
+              angle: .085 * slot.clamp(-1.0, 1.0),
+              child: Opacity(
+                opacity: front ? opacity : fade,
+                child: RepaintBoundary(
+                  key: ValueKey('practice-$layer-$offset-photo-$photo'),
+                  child: _sampleCard(photo),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    return cards;
+  }
+
   Widget _stackPractice() {
-    final progress = _gestureProgress.value.clamp(0.0, 1.0);
+    final progress = _turning ? 0.0 : _gestureProgress.value.clamp(0.0, 1.0);
+    final shift = _turning ? _gestureProgress.value : 0.0;
     final undo = _down && _downChoice == DownSwipeAction.undo;
     final pending = _down && _downChoice == DownSwipeAction.pending;
     final back = _down && _downChoice == DownSwipeAction.returnToAlbum;
     final passive = _down && _downChoice == DownSwipeAction.none;
-    final count = !_down
-        ? _marked
-        : undo
-        ? _undoSeed - _trials
-        : _trials;
+    final count = _history.length;
     final done = !_down && !_canPractice;
-    final album = back && _trials > 0;
+    final album = back && _returned;
+    final waiting = !_down && count == _examples.length - 1;
+    final available = _available;
+    final leaving = progress > 0 && !_turning && (!_down || pending);
+    final restoring = undo && count > 0;
     final badge = pending
         ? '待定'
         : back
@@ -1139,35 +1263,15 @@ class _OnboardingScreenState extends State<OnboardingScreen>
         : passive
         ? Icons.remove_circle_outline_rounded
         : Icons.delete_outline_rounded;
-    final index = pending
-        ? _trials
-        : back || passive
-        ? 0
-        : count;
-    final t = undo ? 1 - progress : progress;
-    final first = undo && count > 0 ? index - 1 : index;
-    final fly = undo && count == 0 ? 0.0 : t;
-    final waiting = !_down && count == _examples.length - 1;
-    final photo = _deck[first];
-    final next = _deck[first + 1];
-    final depth = (1 - fly);
-    final dx = passive || back
-        ? 0.0
-        : undo
-        ? -105 * fly
-        : 0.0;
-    final dy = passive
-        ? progress * 32
-        : back || pending
-        ? progress * 265
-        : (undo ? -186 : -202) * fly;
-    final scale = passive
-        ? 1.0
-        : back || pending
-        ? 1 - .32 * fly
-        : undo
-        ? 1 - .78 * fly
-        : 1 - .87 * fly * fly;
+    final restored = restoring && progress > 0
+        ? _deck
+              .where((id) => id == _history.last || available.contains(id))
+              .toList()
+        : const <int>[];
+    final following = leaving
+        ? (List<int>.of(available)..removeAt(_position))
+        : const <int>[];
+    final fading = passive ? 1.0 : 1 - progress;
     return Stack(
       clipBehavior: Clip.hardEdge,
       alignment: Alignment.center,
@@ -1204,7 +1308,14 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                             mainAxisSpacing: 4,
                             crossAxisSpacing: 4,
                             children: [
-                              for (final id in _deck.take(9))
+                              for (final id
+                                  in (back
+                                          ? [
+                                              ..._deck.skip(_position),
+                                              ..._deck.take(_position),
+                                            ]
+                                          : _history)
+                                      .take(9))
                                 _TravelPhoto(id, radius: 9),
                             ],
                           ),
@@ -1216,42 +1327,64 @@ class _OnboardingScreenState extends State<OnboardingScreen>
               ),
             ),
           ),
-        if (!done &&
-            !album &&
-            !back &&
-            !waiting &&
-            !passive &&
-            !(undo && count == 0))
-          Positioned(
-            key: ValueKey('tutorial-deck-$next'),
-            left: 81 + 16 * depth,
-            top: 80,
-            width: 228,
-            height: 292,
-            child: Transform.rotate(
-              angle: .105 * depth - .036 * fly,
-              child: _sampleCard(next),
-            ),
+        if (following.isNotEmpty && !waiting)
+          ..._practiceStrip(
+            following,
+            _position % following.length,
+            0,
+            layer: 'following',
+            fade: progress,
+            opacity: progress,
+            scale: .94 + .06 * progress,
+          ),
+        if (restored.isNotEmpty)
+          ..._practiceStrip(
+            restored,
+            restored.indexOf(_history.last),
+            0,
+            layer: 'restored',
+            sidesOnly: true,
+            fade: progress,
           ),
         if (!done && !album)
+          ..._practiceStrip(
+            available,
+            _position,
+            shift,
+            fade: fading,
+            lift: passive
+                ? 32 * progress
+                : back || pending
+                ? 265 * progress
+                : undo
+                ? 0
+                : -202 * progress,
+            scale: passive
+                ? 1
+                : undo
+                ? 1 - .06 * progress
+                : back || pending
+                ? 1 - .32 * progress
+                : 1 - .87 * progress * progress,
+            opacity: undo
+                ? fading
+                : passive
+                ? 1
+                : ((1 - progress) * 4).clamp(0.0, 1.0),
+          ),
+        if (restoring)
           Positioned(
-            key: ValueKey('tutorial-deck-$photo'),
-            left: 81,
-            top: 80,
+            key: ValueKey('practice-undo-${_history.last}'),
+            left: 81 - 105 * (1 - progress),
+            top: 80 - 186 * (1 - progress),
             width: 228,
             height: 292,
-            child: Transform.translate(
-              offset: Offset(dx, dy),
+            child: IgnorePointer(
               child: Transform.scale(
-                scale: scale,
+                scale: .22 + .78 * progress,
                 child: Transform.rotate(
-                  angle: passive || back ? 0 : -.036 - .10 * fly,
-                  child: Opacity(
-                    opacity: undo || passive
-                        ? 1
-                        : ((1 - fly) * 4).clamp(0.0, 1.0),
-                    child: _sampleCard(photo),
-                  ),
+                  angle: -.135 * (1 - progress),
+                  child: _sampleCard(_history.last),
                 ),
               ),
             ),
@@ -1317,7 +1450,9 @@ class _OnboardingScreenState extends State<OnboardingScreen>
             child: IconButton.filled(
               key: const Key('tutorial-undo'),
               tooltip: '撤回上一步',
-              onPressed: () => _settle(1),
+              onPressed: () {
+                if (!_dragging && !_gestureProgress.isAnimating) _settle(1);
+              },
               style: IconButton.styleFrom(
                 backgroundColor: _surface,
                 foregroundColor: _blue,
