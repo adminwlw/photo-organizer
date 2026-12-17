@@ -73,6 +73,16 @@ class Scope {
 
   static Scope year(String year) => Scope('year:$year', year);
 
+  static Scope? fromKey(String key) {
+    for (final scope in [all, screenshots, videos, selfies, live]) {
+      if (scope.key == key) return scope;
+    }
+    if (key.startsWith('month:')) return month(key.substring(6));
+    if (key.startsWith('year:')) return year(key.substring(5));
+    if (key.startsWith('album:')) return Scope(key, '手机相册');
+    return null;
+  }
+
   (String, List<Object?>) get filter {
     if (key == 'all') return ('1=1', []);
     if (key.startsWith('month:')) {
@@ -419,14 +429,61 @@ class AppStore {
     );
   }
 
+  // Batch selection is not a new browsing position. Keep the existing anchor.
+  Future<void> markBatch(List<MediaRecord> items) async {
+    if (items.isEmpty) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await db.transaction((txn) async {
+      final batch = txn.batch();
+      for (final item in items) {
+        batch.delete(
+          'media_review',
+          where: 'media_id = ?',
+          whereArgs: [item.id],
+        );
+        batch.delete(
+          'scope_decision',
+          where: 'media_id = ?',
+          whereArgs: [item.id],
+        );
+        batch.insert('delete_queue', {
+          'media_id': item.id,
+          'marked_at': now,
+          'status': 'queued',
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+      await batch.commit(noResult: true);
+    });
+  }
+
+  Future<Scope> latestScope() async {
+    final rows = await db.rawQuery("""SELECT scope_key FROM scope_progress
+      WHERE scope_key NOT LIKE 'similar:%' AND anchor_media_id IS NOT NULL
+      ORDER BY updated_at DESC, rowid DESC LIMIT 1""");
+    return rows.isEmpty
+        ? Scope.all
+        : Scope.fromKey(rows.first['scope_key'] as String) ?? Scope.all;
+  }
+
+  Future<Set<String>> favoriteIds() async => (await db.query(
+    'media_favorite',
+    columns: ['media_id'],
+  )).map((r) => r['media_id'] as String).toSet();
+
   Future<ReviewProgress?> reviewProgress(Scope scope) async {
-    final actionAt = await setting('last_action_at:${scope.key}');
-    final anchorId = await anchor(scope);
-    if (actionAt == null || anchorId == null) return null;
+    final progress = await db.query(
+      'scope_progress',
+      where: 'scope_key = ?',
+      whereArgs: [scope.key],
+      limit: 1,
+    );
+    if (progress.isEmpty) return null;
+    final anchorId = progress.single['anchor_media_id'] as String?;
+    if (anchorId == null) return null;
     return ReviewProgress(
       position: await positionOf(scope, anchorId, unreviewedOnly: true),
       total: await count(scope, unreviewedOnly: true),
-      updatedAt: int.parse(actionAt),
+      updatedAt: progress.single['updated_at'] as int,
     );
   }
 
@@ -741,8 +798,10 @@ class AppStore {
     }
   });
 
-  Future<List<Map<String, Object?>>> queue() =>
-      db.query('delete_queue', orderBy: 'marked_at ASC');
+  Future<List<Map<String, Object?>>> queue() => db.rawQuery("""
+   SELECT q.*, m.taken_at, m.type, m.duration, m.month FROM delete_queue q
+   LEFT JOIN media_cache m ON q.media_id = m.id
+   ORDER BY q.marked_at, q.rowid""");
 
   Future<bool> isFavorite(String id) async => (await db.query(
     'media_favorite',

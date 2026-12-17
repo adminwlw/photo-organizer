@@ -65,6 +65,11 @@ void main() {
       await store.finishScan(1);
 
       expect(await store.count(Scope.all), 2);
+      final month = Scope.month(newest.month);
+      await store.saveAnchor(month, newest);
+      expect((await store.latestScope()).key, month.key);
+      expect((await store.reviewProgress(month))?.position, 0);
+      expect((await store.reviewProgress(month))?.total, greaterThan(0));
       final counts = await store.mediaCounts();
       expect(counts.total, 2);
       expect(counts.photos, 1);

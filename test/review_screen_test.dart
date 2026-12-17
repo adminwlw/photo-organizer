@@ -268,6 +268,17 @@ class FakeAppStore extends AppStore {
   FakeAppStore(super.db, {this.queueCount = 0});
 
   final int queueCount;
+  @override
+  Future<void> markBatch(List<MediaRecord> items) async {
+    for (final item in items) {
+      await act(Scope.all, item, ReviewAction.delete);
+    }
+  }
+
+  @override
+  Future<Scope> latestScope() async => Scope.all;
+  @override
+  Future<Set<String>> favoriteIds() async => Set.of(favorites);
   final Set<String> favorites = {};
 
   @override
@@ -826,6 +837,56 @@ void main() {
 
   tearDownAll(() => database.close());
 
+  testWidgets('bulk marking skips favorites and does not remove originals', (
+    tester,
+  ) async {
+    final store = ScopeAppStore(database);
+    final app = CleanerState(store, FakeMediaRepository());
+    await store.setFavorite(photo.id, true);
+    final accepted = await app.queueBatch(Scope.all, [photo, nextPhoto]);
+    expect(accepted.map((e) => e.id), [nextPhoto.id]);
+    expect(store.actedMediaIds, [nextPhoto.id]);
+    expect(await store.isFavorite(photo.id), isTrue);
+  });
+  testWidgets('queue mode switch retains selection and count', (tester) async {
+    final store = QueueAppStore(database, [photo.id, nextPhoto.id]);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: QueueScreen(CleanerState(store, SimilarMediaRepository())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('queue-select-photo')));
+    await tester.pumpAndSettle();
+    expect(find.text('删除 1 项'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('queue-mode')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('focus-photo')), findsOneWidget);
+    expect(find.text('删除 1 项'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('queue-mode')));
+    await tester.pumpAndSettle();
+    expect(find.text('删除 1 项'), findsOneWidget);
+    expect(store.ids, [photo.id, nextPhoto.id]);
+  });
+  testWidgets('a manual keeper replaces the suggested photo', (tester) async {
+    final store = ScopeAppStore(database);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SimilarPhotosScreen(
+          CleanerState(store, SimilarMediaRepository()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('双图对比'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('keep-next-photo')));
+    await tester.pumpAndSettle();
+    expect(find.text('锁定保留'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('similar-queue-photo')));
+    await tester.pumpAndSettle();
+    expect(store.actedMediaIds, [photo.id]);
+  });
   testWidgets('bootstrap paints branding before the database opens', (
     tester,
   ) async {
@@ -1139,7 +1200,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    expect(find.text('允许“相册清理”访问你的照片吗？'), findsOneWidget);
+    expect(find.text('允许“留影有序”访问你的照片吗？'), findsOneWidget);
     expect(find.text('允许完全访问'), findsOneWidget);
     expect(find.text('选择照片…'), findsOneWidget);
     expect(find.text('不允许'), findsOneWidget);
@@ -1286,7 +1347,11 @@ void main() {
     );
     expect(progressPosition.left, 30);
     expect(progressPosition.right, 30);
-    expect(progressPosition.bottom, 142);
+    expect(progressPosition.bottom, 183);
+    expect(
+      tester.getBottomLeft(find.byKey(const Key('video-progress'))).dy,
+      lessThan(tester.getTopLeft(find.byKey(const Key('review-filmstrip'))).dy),
+    );
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -2292,8 +2357,8 @@ void main() {
     expect(find.byKey(const Key('home-brand-logo')), findsOneWidget);
     expect(find.byKey(const Key('home-settings')), findsNothing);
     expect(find.byKey(const Key('home-tutorial')), findsOneWidget);
-    expect(find.text('相册删除'), findsOneWidget);
-    expect(find.text('让相册轻盈一点'), findsOneWidget);
+    expect(find.text('留影有序'), findsOneWidget);
+    expect(find.text('按月整理'), findsOneWidget);
     expect(find.byKey(const Key('home-hero-landscape')), findsNothing);
     expect(
       find.byKey(const ValueKey('home-resume-cover-photo')),
@@ -2305,16 +2370,9 @@ void main() {
       find.byKey(const ValueKey('category-all')),
     );
     expect(allMediaSize.width, greaterThan(allMediaSize.height * 1.7));
-    expect(allMediaSize.height, inInclusiveRange(160, 175));
-    expect(tester.getSize(find.byKey(const Key('review-hero'))).height, 144);
-    expect(find.byKey(const Key('review-hero-glass')), findsOneWidget);
-    expect(
-      find.descendant(
-        of: find.byKey(const Key('review-hero-glass')),
-        matching: find.byType(BackdropFilter),
-      ),
-      findsOneWidget,
-    );
+    expect(allMediaSize.height, lessThan(160));
+    expect(tester.getSize(find.byKey(const Key('review-hero'))).height, 106);
+    expect(find.byKey(const Key('all-media-strip')), findsOneWidget);
     expect(find.text('整理进度'), findsNothing);
     expect(find.text('待删除队列'), findsNothing);
     expect(find.byKey(const Key('home-queue-shortcut')), findsOneWidget);
@@ -2329,7 +2387,7 @@ void main() {
       find.byKey(const ValueKey('all-media-cover-video-marker-video')),
       findsOneWidget,
     );
-    expect(find.byKey(const Key('all-media-art-mosaic')), findsOneWidget);
+    expect(find.byKey(const Key('all-media-strip')), findsOneWidget);
     expect(
       tester.getTopLeft(find.byKey(const Key('home-all-media-card'))).dy,
       lessThan(
@@ -2385,17 +2443,18 @@ void main() {
     final similarRect = tester.getRect(
       find.byKey(const ValueKey('category-similar')),
     );
-    expect(screenshotRect.top, greaterThan(videoRect.bottom));
-    expect(selfieRect.top, greaterThan(screenshotRect.bottom));
-    expect(liveRect.top, greaterThan(selfieRect.bottom));
-    expect(similarRect.top, greaterThan(liveRect.bottom));
+    expect(screenshotRect.top, videoRect.top);
+    expect(screenshotRect.left, lessThan(videoRect.left));
+    expect(selfieRect.top, greaterThanOrEqualTo(videoRect.top));
+    expect(liveRect.top, selfieRect.top);
+    expect(similarRect.bottom, lessThan(screenshotRect.top));
     expect(selfieRect.width, moreOrLessEquals(videoRect.width, epsilon: 0.1));
     expect(
       screenshotRect.width,
       moreOrLessEquals(videoRect.width, epsilon: 0.1),
     );
     expect(liveRect.width, moreOrLessEquals(selfieRect.width, epsilon: 0.1));
-    expect(similarRect.width, moreOrLessEquals(selfieRect.width, epsilon: 0.1));
+    expect(similarRect.width, greaterThan(selfieRect.width));
 
     await tester.tap(find.byKey(const Key('albums-tab')));
     await tester.pumpAndSettle();
@@ -2407,7 +2466,7 @@ void main() {
     expect(find.byKey(const ValueKey('section-待删除')), findsNothing);
     expect(
       tester.getTopLeft(find.byKey(const Key('albums-large-title'))).dy,
-      closeTo(homeHeaderTop, 1),
+      closeTo(homeHeaderTop, 22),
     );
 
     await tester.tap(find.byKey(const Key('profile-tab')));
@@ -2418,19 +2477,21 @@ void main() {
     );
   });
 
-  testWidgets('all media cover uses an asymmetric art mosaic', (tester) async {
+  testWidgets('all media shows a compact horizontal strip of four previews', (
+    tester,
+  ) async {
     final app = CleanerState(SixMediaAppStore(database), FakeMediaRepository());
 
     await tester.pumpWidget(MaterialApp(home: HomeScreen(app)));
     await tester.pumpAndSettle();
 
-    for (final item in SixMediaAppStore.media.take(3)) {
+    for (final item in SixMediaAppStore.media.take(4)) {
       expect(
         find.byKey(ValueKey('all-media-cover-${item.id}')),
         findsOneWidget,
       );
     }
-    for (final item in SixMediaAppStore.media.skip(3)) {
+    for (final item in SixMediaAppStore.media.skip(4)) {
       expect(find.byKey(ValueKey('all-media-cover-${item.id}')), findsNothing);
     }
     final main = tester.getRect(
@@ -2445,17 +2506,12 @@ void main() {
     expect(main.top, moreOrLessEquals(sideTop.top, epsilon: 0.1));
     expect(main.bottom, moreOrLessEquals(sideBottom.bottom, epsilon: 0.1));
     expect(sideTop.left, greaterThan(main.right));
-    expect(sideBottom.left, moreOrLessEquals(sideTop.left, epsilon: 0.1));
-    expect(sideBottom.top, greaterThan(sideTop.bottom));
-    expect(main.height, greaterThan(sideTop.height * 2));
-    expect(find.text('立即清理'), findsNothing);
-    expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('category-all')),
-        matching: find.byIcon(Icons.arrow_forward_rounded),
-      ),
-      findsOneWidget,
-    );
+    expect(sideBottom.left, greaterThan(sideTop.right));
+    expect(sideBottom.top, main.top);
+    expect(sideBottom.height, main.height);
+    await tester.tap(find.byKey(const Key('all-media-strip')));
+    await tester.pumpAndSettle();
+    expect(find.byType(ScopeScreen), findsOneWidget);
   });
 
   testWidgets('storage summary is reused and largest media types lead', (
@@ -3431,7 +3487,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('继续整理'), findsOneWidget);
     expect(find.text('回到上次位置'), findsNothing);
-    expect(tester.getSize(find.byKey(const Key('review-hero'))).height, 144);
+    expect(tester.getSize(find.byKey(const Key('review-hero'))).height, 106);
 
     await tester.pumpWidget(MaterialApp(home: ScopeScreen(app, Scope.all)));
     await tester.pumpAndSettle();

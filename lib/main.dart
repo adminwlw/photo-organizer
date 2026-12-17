@@ -11,13 +11,15 @@ import 'package:video_player/video_player.dart';
 
 import 'media_repository.dart';
 import 'store.dart';
+part 'sky.dart';
+part 'organizer.dart';
 
 const _systemBlue = Color(0xFF007AFF);
 const _systemRed = Color(0xFFFF3B30);
-const _systemBackground = Color(0xFFF2F2F7);
+const _systemBackground = Color(0xFFF4F7FC);
 const _secondarySystemBackground = Color(0xFFFFFFFF);
-const _primaryLabel = Color(0xFF000000);
-const _secondaryLabel = Color(0x993C3C43);
+const _primaryLabel = Color(0xFF142139);
+const _secondaryLabel = Color(0xFF65758D);
 const _tertiaryLabel = Color(0x4D3C3C43);
 const _separator = Color(0x1F3C3C43);
 const _appleGlass = Color(0x4DFFFFFF);
@@ -209,7 +211,7 @@ class _SystemTopGradient extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => AnnotatedRegion<SystemUiOverlayStyle>(
-    value: SystemUiOverlayStyle.dark.copyWith(
+    value: _skyOverlay(context).copyWith(
       statusBarColor: Colors.transparent,
       systemStatusBarContrastEnforced: false,
     ),
@@ -227,7 +229,9 @@ class _SystemTopGradient extends StatelessWidget {
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
-                    colors: [Color(0x99FFFFFF), Color(0x00FFFFFF)],
+                    colors: _night(context)
+                        ? [const Color(0xe5101723), const Color(0x00101723)]
+                        : [const Color(0x99FFFFFF), const Color(0x00FFFFFF)],
                     stops: [0, 1],
                   ),
                 ),
@@ -272,7 +276,9 @@ class _GlassSurface extends StatelessWidget {
         filter: ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22),
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: color,
+            color: _night(context) && color == _appleGlass
+                ? const Color(0xE91B2637)
+                : color,
             borderRadius: BorderRadius.circular(radius),
             border: Border.all(color: _appleGlassBorder, width: 0.8),
           ),
@@ -313,7 +319,9 @@ class _GlassIconButton extends StatelessWidget {
       key: buttonKey,
       tooltip: tooltip,
       onPressed: onPressed,
-      color: foregroundColor,
+      color: _night(context) && foregroundColor == _appleGlassForeground
+          ? Colors.white
+          : foregroundColor,
       disabledColor: const Color(0x663C3C43),
       constraints: BoxConstraints.tightFor(width: diameter, height: diameter),
       padding: EdgeInsets.zero,
@@ -344,10 +352,17 @@ class _GlassActionButton extends StatelessWidget {
       key: buttonKey,
       onPressed: onPressed,
       style: TextButton.styleFrom(
-        foregroundColor: foregroundColor,
-        disabledForegroundColor: const Color(0x663C3C43),
+        foregroundColor: onPressed == null
+            ? null
+            : foregroundColor == _systemRed
+            ? Colors.white
+            : _skyBlue,
+        backgroundColor: foregroundColor == _systemRed
+            ? const Color(0xFFDC3D45)
+            : const Color(0xFFE5EFFF),
+        disabledForegroundColor: _muted(context),
         minimumSize: const Size.fromHeight(52),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        shape: const StadiumBorder(),
       ),
       icon: Icon(icon),
       label: Text(label),
@@ -618,7 +633,7 @@ class _UnifiedAppBar extends StatelessWidget implements PreferredSizeWidget {
     surfaceTintColor: Colors.transparent,
     elevation: 0,
     scrolledUnderElevation: 0,
-    systemOverlayStyle: SystemUiOverlayStyle.dark.copyWith(
+    systemOverlayStyle: _skyOverlay(context).copyWith(
       statusBarColor: Colors.transparent,
       systemStatusBarContrastEnforced: false,
     ),
@@ -653,8 +668,8 @@ class _UnifiedAppBar extends StatelessWidget implements PreferredSizeWidget {
           title,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
-            color: _appleGlassForeground,
+          style: TextStyle(
+            color: _ink(context),
             fontSize: 17,
             fontWeight: FontWeight.w600,
             height: 1.12,
@@ -893,7 +908,7 @@ class _StartupScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: '相册删除',
+    title: '留影有序',
     debugShowCheckedModeBanner: false,
     home: _StartupBrand(error: error, onRetry: onRetry),
   );
@@ -943,7 +958,7 @@ class _StartupBrand extends StatelessWidget {
                 ),
                 const SizedBox(height: 16),
                 const Text(
-                  '相册删除',
+                  '留影有序',
                   style: TextStyle(
                     color: _primaryLabel,
                     fontSize: 22,
@@ -984,6 +999,50 @@ class CleanerState extends ChangeNotifier {
   bool scanFailed = false;
   int scanRevision = 0;
   PermissionState? permissionState;
+  ThemeMode appearance = ThemeMode.system;
+  bool protectFavorites = true;
+  Future<void> changeTheme(ThemeMode mode) async {
+    await store.setSetting('sky_theme', mode.name);
+    appearance = mode;
+    notifyListeners();
+  }
+
+  Future<void> changeProtection(bool value) async {
+    await store.setSetting('protect_favorites', value ? '1' : '0');
+    protectFavorites = value;
+    notifyListeners();
+  }
+
+  Future<Set<String>> protectedIds(Iterable<String> ids) async {
+    if (!protectFavorites) return {};
+    final protected = await store.favoriteIds();
+    final targets = ids.toSet().difference(protected).toList();
+    for (var index = 0; index < targets.length; index += 12) {
+      await Future.wait(
+        targets.skip(index).take(12).map((id) async {
+          try {
+            final asset = await media.get(id);
+            if (asset == null || asset.isFavorite) protected.add(id);
+          } catch (_) {
+            protected.add(id);
+          }
+        }),
+      );
+    }
+    return protected;
+  }
+
+  Future<List<MediaRecord>> queueBatch(
+    Scope scope,
+    Iterable<MediaRecord> records,
+  ) async {
+    final items = records.toList();
+    final protected = await protectedIds(items.map((i) => i.id));
+    final accepted = items.where((i) => !protected.contains(i.id)).toList();
+    await store.markBatch(accepted);
+    return accepted;
+  }
+
   DownSwipeAction downAction = DownSwipeAction.undo;
   List<(String, int)> months = [];
   MediaStorageSummary? storageSummary;
@@ -1017,6 +1076,12 @@ class CleanerState extends ChangeNotifier {
     final downActionRequest = store.setting('down_swipe_action');
     final monthsRequest = store.months();
     final permissionRequest = media.permission();
+    appearance = switch (await store.setting('sky_theme')) {
+      'light' => ThemeMode.light,
+      'dark' => ThemeMode.dark,
+      _ => ThemeMode.system,
+    };
+    protectFavorites = await store.setting('protect_favorites') != '0';
     onboarded = await onboardedRequest == '1';
     downAction = switch (await downActionRequest) {
       'undo' || 'revoke' => DownSwipeAction.undo,
@@ -1121,169 +1186,190 @@ class _CleanerAppState extends State<CleanerApp> with WidgetsBindingObserver {
   }
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: '相册删除',
-    debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      colorScheme: const ColorScheme.light(
-        primary: _systemBlue,
-        onPrimary: Colors.white,
-        secondary: _systemBlue,
-        onSecondary: Colors.white,
-        surface: _secondarySystemBackground,
-        onSurface: _primaryLabel,
-        error: _systemRed,
-        onError: Colors.white,
-      ),
-      scaffoldBackgroundColor: _systemBackground,
-      appBarTheme: const AppBarTheme(
-        backgroundColor: Colors.transparent,
-        foregroundColor: Colors.white,
-        surfaceTintColor: Colors.transparent,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        centerTitle: false,
-        toolbarHeight: 52,
-        titleTextStyle: TextStyle(
-          fontSize: 17,
-          fontWeight: FontWeight.w600,
-          color: Colors.white,
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: widget.state,
+    builder: (context, _) => MaterialApp(
+      title: '留影有序',
+      themeMode: widget.state.appearance,
+      darkTheme: _skyDarkTheme(),
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        colorScheme: const ColorScheme.light(
+          primary: _systemBlue,
+          onPrimary: Colors.white,
+          secondary: _systemBlue,
+          onSecondary: Colors.white,
+          surface: _secondarySystemBackground,
+          onSurface: _primaryLabel,
+          error: _systemRed,
+          onError: Colors.white,
         ),
-      ),
-      cardTheme: CardThemeData(
-        color: _secondarySystemBackground,
-        elevation: 0,
-        margin: EdgeInsets.zero,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      ),
-      filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          backgroundColor: _systemBlue,
-          foregroundColor: Colors.white,
-          minimumSize: const Size(44, 50),
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
-          textStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-        ),
-      ),
-      textButtonTheme: TextButtonThemeData(
-        style: TextButton.styleFrom(
-          foregroundColor: _systemBlue,
+        scaffoldBackgroundColor: _systemBackground,
+        appBarTheme: const AppBarTheme(
           backgroundColor: Colors.transparent,
-          minimumSize: const Size(44, 44),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          textStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w400),
-        ),
-      ),
-      outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(
-          foregroundColor: _systemBlue,
-          backgroundColor: _secondarySystemBackground,
-          minimumSize: const Size(44, 50),
-          side: const BorderSide(color: _separator),
-          textStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-        ),
-      ),
-      elevatedButtonTheme: ElevatedButtonThemeData(
-        style: ElevatedButton.styleFrom(
-          foregroundColor: _systemBlue,
-          backgroundColor: _secondarySystemBackground,
+          foregroundColor: Colors.white,
+          surfaceTintColor: Colors.transparent,
           elevation: 0,
-          minimumSize: const Size(44, 50),
-          textStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
-        ),
-      ),
-      iconButtonTheme: IconButtonThemeData(
-        style: IconButton.styleFrom(
-          foregroundColor: _systemBlue,
-          minimumSize: const Size(44, 44),
-        ),
-      ),
-      dividerTheme: const DividerThemeData(
-        color: _separator,
-        thickness: 0.5,
-        space: 0.5,
-      ),
-      listTileTheme: const ListTileThemeData(
-        iconColor: _systemBlue,
-        textColor: _primaryLabel,
-        minTileHeight: 56,
-        contentPadding: EdgeInsets.symmetric(horizontal: 16),
-      ),
-      dialogTheme: DialogThemeData(
-        backgroundColor: const Color(0xF2FFFFFF),
-        surfaceTintColor: Colors.transparent,
-        elevation: 18,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      ),
-      bottomSheetTheme: const BottomSheetThemeData(
-        backgroundColor: _secondarySystemBackground,
-        surfaceTintColor: Colors.transparent,
-        showDragHandle: true,
-      ),
-      snackBarTheme: const SnackBarThemeData(
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: Color(0xE61C1C1E),
-        contentTextStyle: TextStyle(color: Colors.white),
-      ),
-      checkboxTheme: CheckboxThemeData(
-        shape: const CircleBorder(),
-        fillColor: WidgetStateProperty.resolveWith(
-          (states) => states.contains(WidgetState.selected)
-              ? _systemBlue
-              : Colors.transparent,
-        ),
-      ),
-      navigationBarTheme: const NavigationBarThemeData(
-        height: 52,
-        backgroundColor: Colors.transparent,
-        indicatorColor: Colors.transparent,
-        iconTheme: WidgetStateProperty.fromMap({
-          WidgetState.selected: IconThemeData(color: _systemBlue, size: 25),
-          WidgetState.any: IconThemeData(color: _secondaryLabel, size: 24),
-        }),
-        labelTextStyle: WidgetStateProperty.fromMap({
-          WidgetState.selected: TextStyle(
-            color: _systemBlue,
-            fontSize: 10,
-            fontWeight: FontWeight.w500,
+          scrolledUnderElevation: 0,
+          centerTitle: false,
+          toolbarHeight: 52,
+          titleTextStyle: TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w600,
+            color: Colors.white,
           ),
-          WidgetState.any: TextStyle(
-            color: _secondaryLabel,
-            fontSize: 10,
-            fontWeight: FontWeight.w500,
+        ),
+        cardTheme: CardThemeData(
+          color: _secondarySystemBackground,
+          elevation: 0,
+          margin: EdgeInsets.zero,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
           ),
-        }),
+        ),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            backgroundColor: _systemBlue,
+            foregroundColor: Colors.white,
+            minimumSize: const Size(44, 50),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
+            textStyle: const TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w600,
+            ),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+        ),
+        textButtonTheme: TextButtonThemeData(
+          style: TextButton.styleFrom(
+            foregroundColor: _systemBlue,
+            backgroundColor: Colors.transparent,
+            minimumSize: const Size(44, 44),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            textStyle: const TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w400,
+            ),
+          ),
+        ),
+        outlinedButtonTheme: OutlinedButtonThemeData(
+          style: OutlinedButton.styleFrom(
+            foregroundColor: _systemBlue,
+            backgroundColor: _secondarySystemBackground,
+            minimumSize: const Size(44, 50),
+            side: const BorderSide(color: _separator),
+            textStyle: const TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w600,
+            ),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+        ),
+        elevatedButtonTheme: ElevatedButtonThemeData(
+          style: ElevatedButton.styleFrom(
+            foregroundColor: _systemBlue,
+            backgroundColor: _secondarySystemBackground,
+            elevation: 0,
+            minimumSize: const Size(44, 50),
+            textStyle: const TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+        iconButtonTheme: IconButtonThemeData(
+          style: IconButton.styleFrom(
+            foregroundColor: _systemBlue,
+            minimumSize: const Size(44, 44),
+          ),
+        ),
+        dividerTheme: const DividerThemeData(
+          color: _separator,
+          thickness: 0.5,
+          space: 0.5,
+        ),
+        listTileTheme: const ListTileThemeData(
+          iconColor: _systemBlue,
+          textColor: _primaryLabel,
+          minTileHeight: 56,
+          contentPadding: EdgeInsets.symmetric(horizontal: 16),
+        ),
+        dialogTheme: DialogThemeData(
+          backgroundColor: const Color(0xF2FFFFFF),
+          surfaceTintColor: Colors.transparent,
+          elevation: 18,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+        ),
+        bottomSheetTheme: const BottomSheetThemeData(
+          backgroundColor: _secondarySystemBackground,
+          surfaceTintColor: Colors.transparent,
+          showDragHandle: true,
+        ),
+        snackBarTheme: const SnackBarThemeData(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: Color(0xE61C1C1E),
+          contentTextStyle: TextStyle(color: Colors.white),
+        ),
+        checkboxTheme: CheckboxThemeData(
+          shape: const CircleBorder(),
+          fillColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.selected)
+                ? _systemBlue
+                : Colors.transparent,
+          ),
+        ),
+        navigationBarTheme: const NavigationBarThemeData(
+          height: 52,
+          backgroundColor: Colors.transparent,
+          indicatorColor: Colors.transparent,
+          iconTheme: WidgetStateProperty.fromMap({
+            WidgetState.selected: IconThemeData(color: _systemBlue, size: 25),
+            WidgetState.any: IconThemeData(color: _secondaryLabel, size: 24),
+          }),
+          labelTextStyle: WidgetStateProperty.fromMap({
+            WidgetState.selected: TextStyle(
+              color: _systemBlue,
+              fontSize: 10,
+              fontWeight: FontWeight.w500,
+            ),
+            WidgetState.any: TextStyle(
+              color: _secondaryLabel,
+              fontSize: 10,
+              fontWeight: FontWeight.w500,
+            ),
+          }),
+        ),
+        pageTransitionsTheme: const PageTransitionsTheme(
+          builders: {
+            TargetPlatform.android: CupertinoPageTransitionsBuilder(),
+            TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+          },
+        ),
+        useMaterial3: true,
       ),
-      pageTransitionsTheme: const PageTransitionsTheme(
-        builders: {
-          TargetPlatform.android: CupertinoPageTransitionsBuilder(),
-          TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+      home: AnimatedBuilder(
+        animation: widget.state,
+        builder: (context, _) {
+          final app = widget.state;
+          if (!app.ready) {
+            return const _StartupBrand();
+          }
+          if (!app.onboarded) {
+            return OnboardingScreen(
+              downAction: app.downAction,
+              onDone: app.finishOnboarding,
+            );
+          }
+          if (!app.permissionState!.hasAccess) return PermissionScreen(app);
+          return HomeScreen(app);
         },
       ),
-      useMaterial3: true,
-    ),
-    home: AnimatedBuilder(
-      animation: widget.state,
-      builder: (context, _) {
-        final app = widget.state;
-        if (!app.ready) {
-          return const _StartupBrand();
-        }
-        if (!app.onboarded) {
-          return OnboardingScreen(
-            downAction: app.downAction,
-            onDone: app.finishOnboarding,
-          );
-        }
-        if (!app.permissionState!.hasAccess) return PermissionScreen(app);
-        return HomeScreen(app);
-      },
     ),
   );
 }
@@ -1905,7 +1991,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                           child: Column(
                             children: [
                               Text(
-                                isIOS ? '允许“相册清理”访问你的照片吗？' : '允许相册清理访问照片和视频吗？',
+                                isIOS ? '允许“留影有序”访问你的照片吗？' : '允许留影有序访问照片和视频吗？',
                                 textAlign: TextAlign.center,
                                 style: const TextStyle(
                                   color: _primaryLabel,
@@ -2227,8 +2313,10 @@ class _HomeScreenState extends State<HomeScreen> {
   late Future<List<MediaRecord>> allMediaCover;
   late Future<List<int>> localCategoryCounts;
   late Future<SimilarPhotoStatus> similarPhotoStatus;
-  late Future<({ReviewProgress? progress, int available, MediaRecord? cover})>
-  homeReview;
+  late Future<_ResumeData> homeReview;
+  bool byMonth = false;
+  late Future<int> allCount;
+  late Future<List<MediaRecord>> similarCover;
   late Future<List<Map<String, Object?>>> homeQueue;
   late int observedScanRevision;
   MediaStorageSummary? storage;
@@ -2279,12 +2367,12 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<List<MediaRecord>> _loadAllMediaCover() async => (await Future.wait([
-    for (var index = 0; index < 3; index++) app.store.at(Scope.all, index),
+    for (var index = 0; index < 4; index++) app.store.at(Scope.all, index),
   ])).whereType<MediaRecord>().toList();
 
   Future<List<int>> _loadLocalCategoryCounts() => Future.wait([
-    app.store.count(Scope.videos),
     app.store.count(Scope.screenshots),
+    app.store.count(Scope.videos),
     app.store.count(Scope.selfies),
     app.store.count(Scope.live),
   ]);
@@ -2293,24 +2381,10 @@ class _HomeScreenState extends State<HomeScreen> {
       app.media.cachedSimilarPhotoStatus(app.store);
 
   void _reloadHomeShortcuts() {
-    homeReview = _loadHomeReview();
+    allCount = app.store.count(Scope.all);
+    similarCover = _firstSimilar(app, similarPhotoStatus);
+    homeReview = _resumeFor(app);
     homeQueue = app.store.queue();
-  }
-
-  Future<({ReviewProgress? progress, int available, MediaRecord? cover})>
-  _loadHomeReview() async {
-    final progress = await app.store.reviewProgress(Scope.all);
-    final available = await app.store.count(Scope.all, unreviewedOnly: true);
-    final anchor = await app.store.anchor(Scope.all);
-    var position = anchor == null
-        ? 0
-        : await app.store.positionOf(Scope.all, anchor, unreviewedOnly: true);
-    // Match ReviewScreen's resume fallback when the anchor is no longer usable.
-    position = available > 0 ? position.clamp(0, available - 1) : 0;
-    final cover = available > 0
-        ? await app.store.at(Scope.all, position, unreviewedOnly: true)
-        : null;
-    return (progress: progress, available: available, cover: cover);
   }
 
   Future<void> _open(Widget screen) async {
@@ -2318,6 +2392,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (mounted) {
       setState(() {
         allMediaCover = _loadAllMediaCover();
+        localCategoryCounts = _loadLocalCategoryCounts();
         similarPhotoStatus = _loadSimilarPhotoStatus();
         _reloadHomeShortcuts();
         if (systemAlbums != null) systemAlbums = _loadVisibleSystemAlbums(app);
@@ -2379,8 +2454,7 @@ class _HomeScreenState extends State<HomeScreen> {
         Text(
           title,
           style: const TextStyle(
-            color: _primaryLabel,
-            fontSize: 22,
+            fontSize: 20,
             fontWeight: FontWeight.w700,
             letterSpacing: -0.4,
           ),
@@ -2400,25 +2474,17 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _brandHeader() => Row(
     key: const Key('home-brand'),
     children: [
-      ClipRRect(
-        borderRadius: BorderRadius.circular(11),
-        child: Image.asset(
-          'assets/app-logo.png',
-          key: const Key('home-brand-logo'),
-          width: 40,
-          height: 40,
-        ),
-      ),
-      const SizedBox(width: 10),
+      const _SkyMark(key: Key('home-brand-logo')),
+      const SizedBox(width: 9),
       const Expanded(
         child: Text(
-          '相册删除',
+          '留影有序',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: TextStyle(
-            color: _primaryLabel,
-            fontSize: 34,
-            height: 1.08,
-            fontWeight: FontWeight.w700,
-            letterSpacing: -0.8,
+            fontSize: 27,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.55,
           ),
         ),
       ),
@@ -2462,7 +2528,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _tileGrid(List<Widget> children) => ClipRRect(
     borderRadius: BorderRadius.circular(14),
     child: ColoredBox(
-      color: _secondarySystemBackground,
+      color: _card(context),
       child: Column(
         children: [
           for (var index = 0; index < children.length; index++) ...[
@@ -2527,252 +2593,12 @@ class _HomeScreenState extends State<HomeScreen> {
     ),
   );
 
-  Widget _resumeArtwork(MediaRecord? cover, double width) => SizedBox(
-    width: width,
-    height: 108,
-    child: ExcludeSemantics(
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Transform.rotate(
-            angle: -0.12,
-            child: Container(
-              width: width - 12,
-              height: 88,
-              decoration: BoxDecoration(
-                color: const Color(0xB3E2EEFF),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: Colors.white, width: 3),
-              ),
-            ),
-          ),
-          Transform.rotate(
-            angle: 0.08,
-            child: Container(
-              width: width - 6,
-              height: 94,
-              padding: const EdgeInsets.all(3),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(10),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Color(0x2523469A),
-                    blurRadius: 10,
-                    offset: Offset(0, 5),
-                  ),
-                ],
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(7),
-                child: cover == null
-                    ? const ColoredBox(
-                        color: Color(0xFFE7EEFA),
-                        child: Icon(
-                          Icons.photo_library_outlined,
-                          color: _systemBlue,
-                        ),
-                      )
-                    : MediaThumb(
-                        app.media,
-                        cover.id,
-                        key: ValueKey('home-resume-cover-${cover.id}'),
-                        width: 320,
-                        height: 320,
-                      ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
-
-  Widget _reviewHero() =>
-      FutureBuilder<
-        ({ReviewProgress? progress, int available, MediaRecord? cover})
-      >(
-        future: homeReview,
-        builder: (context, snapshot) {
-          final data = snapshot.data;
-          final progress = data?.progress;
-          final hasProgress = progress != null && progress.total > 0;
-          final completed = hasProgress
-              ? (progress.position + 1).clamp(0, progress.total)
-              : 0;
-          final ratio = hasProgress ? completed / progress.total : 0.0;
-          final enabled = data != null && data.available > 0;
-          final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
-          return _GlassSurface(
-            key: const Key('review-hero-glass'),
-            radius: 22,
-            child: Material(
-              color: Colors.transparent,
-              child: InkWell(
-                key: const Key('review-hero'),
-                borderRadius: BorderRadius.circular(22),
-                onTap: enabled
-                    ? () =>
-                          _open(ScopeScreen(app, Scope.all, startReview: true))
-                    : null,
-                child: SizedBox(
-                  height: 144 + (textScale - 1).clamp(0, 2) * 80,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        final artWidth = (constraints.maxWidth * 0.28).clamp(
-                          62.0,
-                          104.0,
-                        );
-                        return Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Text(
-                                    '让相册轻盈一点',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: _secondaryLabel,
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 7),
-                                  Text(
-                                    hasProgress ? '继续整理' : '开始整理',
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: _primaryLabel,
-                                      fontSize: 21,
-                                      height: 1.15,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 5),
-                                  Text(
-                                    hasProgress
-                                        ? '第 $completed / ${progress.total} 项'
-                                        : data == null
-                                        ? '正在读取相册'
-                                        : '当前可整理 ${data.available} 项',
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: _secondaryLabel,
-                                      fontSize: 12,
-                                      height: 1.3,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 12),
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(3),
-                                    child: LinearProgressIndicator(
-                                      value: ratio,
-                                      minHeight: 4,
-                                      color: _systemBlue,
-                                      backgroundColor: const Color(0x263A7BFF),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Container(
-                              width: 44,
-                              height: 44,
-                              decoration: BoxDecoration(
-                                color: enabled
-                                    ? _systemBlue
-                                    : const Color(0x337F9DBD),
-                                shape: BoxShape.circle,
-                              ),
-                              child: const Icon(
-                                Icons.arrow_forward_rounded,
-                                color: Colors.white,
-                                size: 26,
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            _resumeArtwork(data?.cover, artWidth),
-                          ],
-                        );
-                      },
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          );
-        },
-      );
-
-  Widget _homeQueueShortcut() => FutureBuilder<List<Map<String, Object?>>>(
-    future: homeQueue,
-    builder: (context, snapshot) => _GlassSurface(
-      radius: 20,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          key: const Key('home-queue-shortcut'),
-          borderRadius: BorderRadius.circular(20),
-          onTap: () => _open(QueueScreen(app)),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            child: Row(
-              children: [
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFE4EEFF),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Icon(Icons.inbox_outlined, color: _systemBlue),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        snapshot.hasData
-                            ? '待删除 ${snapshot.data!.length} 项'
-                            : '待删除',
-                        style: const TextStyle(
-                          color: _primaryLabel,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      const Text(
-                        '复核后再删除',
-                        style: TextStyle(color: _secondaryLabel, fontSize: 12),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                const Text(
-                  '去复核',
-                  style: TextStyle(
-                    color: _systemBlue,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const Icon(Icons.chevron_right, color: _systemBlue, size: 20),
-              ],
-            ),
-          ),
-        ),
-      ),
-    ),
+  Widget _homeHeader() => _SkyShortcuts(
+    key: const Key('home-shortcuts'),
+    app: app,
+    resume: homeReview,
+    queue: homeQueue,
+    onOpen: _open,
   );
 
   String _categoryLabel(SystemCategorySummary category) => systemCategoryLabel(
@@ -2813,18 +2639,22 @@ class _HomeScreenState extends State<HomeScreen> {
       icon: _categoryIcon(category.kind),
       label: label,
       count: category.count,
-      onTap: () => _open(
-        SystemAlbumScreen(
-          app,
-          SystemAlbumSummary(
-            path: category.path,
-            count: category.count,
-            coverId: category.coverId,
-            group: SystemAlbumGroup.smart,
+      onTap: () => switch (category.kind) {
+        SystemCategoryKind.videos => _openCategory(Scope.videos),
+        SystemCategoryKind.screenshots => _openCategory(Scope.screenshots),
+        _ => _open(
+          SystemAlbumScreen(
+            app,
+            SystemAlbumSummary(
+              path: category.path,
+              count: category.count,
+              coverId: category.coverId,
+              group: SystemAlbumGroup.smart,
+            ),
+            title: label,
           ),
-          title: label,
         ),
-      ),
+      },
     );
   }
 
@@ -2836,52 +2666,13 @@ class _HomeScreenState extends State<HomeScreen> {
     required VoidCallback onTap,
     String? countText,
     Color accent = _systemBlue,
-  }) => SizedBox(
-    height: 58,
-    child: InkWell(
-      key: key,
-      onTap: onTap,
-      child: Ink(
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        color: _secondarySystemBackground,
-        child: Row(
-          children: [
-            Container(
-              width: 30,
-              height: 30,
-              decoration: BoxDecoration(
-                color: accent.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(7),
-              ),
-              child: Icon(icon, color: accent, size: 18),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: _primaryLabel,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w400,
-                ),
-              ),
-            ),
-            Text(
-              countText ?? (count == null ? '读取中' : '$count'),
-              style: const TextStyle(color: _secondaryLabel, fontSize: 15),
-            ),
-            const SizedBox(width: 6),
-            const Icon(
-              Icons.chevron_right_rounded,
-              color: _tertiaryLabel,
-              size: 20,
-            ),
-          ],
-        ),
-      ),
-    ),
+  }) => _SkyTile(
+    key: key,
+    icon: icon,
+    label: label,
+    count: countText ?? (count == null ? '读取中' : '$count 项'),
+    onTap: onTap,
+    accent: accent,
   );
 
   Widget _allMediaCoverCell(MediaRecord item, int index) => ClipRect(
@@ -2965,174 +2756,119 @@ class _HomeScreenState extends State<HomeScreen> {
     },
   );
 
-  Widget _allMediaCategoryTile() => FutureBuilder<int>(
-    key: const Key('home-all-media-card'),
-    future: app.store.count(Scope.all),
-    builder: (context, count) => Material(
-      color: Colors.transparent,
-      child: InkWell(
-        key: const ValueKey('category-all'),
-        borderRadius: BorderRadius.circular(22),
-        onTap: () => _open(ScopeScreen(app, Scope.all)),
-        child: Ink(
-          height: 168,
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: const Color(0xEFFFFFFF),
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(color: const Color(0xFFDCE5F7)),
-          ),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final coverWidth = (constraints.maxWidth * 0.53)
-                  .clamp(148.0, 226.0)
-                  .toDouble();
-              return Row(
-                children: [
-                  SizedBox(
-                    width: coverWidth,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(14),
-                      child: FutureBuilder<List<MediaRecord>>(
-                        future: allMediaCover,
-                        builder: (context, snapshot) =>
-                            _allMediaMosaic(snapshot.data ?? const []),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Container(
-                          width: 42,
-                          height: 42,
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFF4F1FF),
-                            borderRadius: BorderRadius.circular(13),
-                          ),
-                          child: const Icon(
-                            Icons.photo_library_outlined,
-                            color: Color(0xFF4D51EE),
-                            size: 23,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        const Text(
-                          '全部照片与视频',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: Color(0xFF111A35),
-                            fontSize: 16,
-                            height: 1.16,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        const Text(
-                          '完整浏览相册内容',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: Color(0xFF6E7892),
-                            fontSize: 11,
-                          ),
-                        ),
-                        const Spacer(),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                count.hasData ? '${count.data}' : '读取中',
-                                style: const TextStyle(
-                                  color: Color(0xFF245BF0),
-                                  fontSize: 30,
-                                  height: 1,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ),
-                            Container(
-                              width: 38,
-                              height: 38,
-                              decoration: const BoxDecoration(
-                                color: Color(0xFFF2F5FD),
-                                shape: BoxShape.circle,
-                              ),
-                              child: const Icon(
-                                Icons.arrow_forward_rounded,
-                                color: Color(0xFF245BF0),
-                                size: 21,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              );
-            },
+  Widget _allMediaCategoryTile() => InkWell(
+    key: const ValueKey('category-all'),
+    borderRadius: BorderRadius.circular(16),
+    onTap: () => _open(ScopeScreen(app, Scope.all)),
+    child: Column(
+      key: const Key('home-all-media-card'),
+      children: [
+        _skyHeading(
+          '全部照片与视频',
+          FutureBuilder<int>(
+            future: allCount,
+            builder: (_, snapshot) =>
+                _skyLink(snapshot.hasData ? '${snapshot.data} 项' : '读取中'),
           ),
         ),
-      ),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(17),
+          child: SizedBox(
+            height: 96,
+            child: FutureBuilder<List<MediaRecord>>(
+              future: allMediaCover,
+              builder: (_, s) {
+                final items = s.data ?? [];
+                if (items.isEmpty) {
+                  return const ColoredBox(
+                    color: Color(0x192579F2),
+                    child: Center(child: Icon(Icons.photo_library_outlined)),
+                  );
+                }
+                return Row(
+                  key: const Key('all-media-strip'),
+                  spacing: 4,
+                  children: [
+                    for (var i = 0; i < items.length; i++)
+                      Expanded(
+                        child: SizedBox.expand(
+                          child: _allMediaCoverCell(items[i], i),
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      ],
     ),
   );
-
   Widget _similarCategoryTile() => FutureBuilder<SimilarPhotoStatus>(
     future: similarPhotoStatus,
-    builder: (context, snapshot) {
-      final status = snapshot.data;
-      final countText = status == null
+    builder: (context, s) {
+      final v = s.data;
+      final label = v == null
           ? '读取中'
-          : !status.hasAnalysis
+          : !v.hasAnalysis
           ? '点击分析'
-          : status.needsUpdate
+          : v.needsUpdate
           ? '可更新'
-          : status.photoCount == 0
+          : v.photoCount == 0
           ? '未发现'
-          : '${status.groupCount} 组 · ${status.photoCount} 张';
-      return _compactCategoryTile(
+          : '${v.groupCount} 组 · ${v.photoCount} 张';
+      return _SkyTile(
         key: const ValueKey('category-similar'),
         icon: Icons.auto_awesome_mosaic_outlined,
         label: '相似照片',
-        count: status?.photoCount,
-        countText: countText,
-        accent: const Color(0xFF119C9A),
+        count: label,
+        preview: FutureBuilder<List<MediaRecord>>(
+          future: similarCover,
+          builder: (_, images) =>
+              _MiniStack(app.media, images.data ?? const []),
+        ),
         onTap: () => _open(SimilarPhotosScreen(app)),
       );
     },
   );
-
-  Widget _compactCategoryList(List<Widget> children) {
-    if (children.isEmpty) return const SizedBox.shrink();
-    final rows = <Widget>[];
-    for (var index = 0; index < children.length; index++) {
-      if (index > 0) rows.add(const Divider(indent: 56));
-      rows.add(children[index]);
-    }
-    return ClipRRect(
-      key: const Key('category-grid'),
-      borderRadius: BorderRadius.circular(14),
-      child: ColoredBox(
-        color: _secondarySystemBackground,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: rows,
-        ),
-      ),
+  Widget _compactCategoryList(List<Widget> children) => LayoutBuilder(
+    builder: (context, box) {
+      final single =
+          box.maxWidth < 295 || MediaQuery.textScalerOf(context).scale(14) > 18;
+      final cols = single
+          ? 1
+          : box.maxWidth >= 680
+          ? 4
+          : 2;
+      return Wrap(
+        key: const Key('category-grid'),
+        spacing: 10,
+        runSpacing: 10,
+        children: [
+          for (final child in children)
+            SizedBox(
+              width: (box.maxWidth - 10 * (cols - 1)) / cols,
+              child: child,
+            ),
+        ],
+      );
+    },
+  );
+  void _openCategory(Scope category) {
+    _open(
+      category == Scope.videos || category == Scope.screenshots
+          ? _SpecialMedia(app, category)
+          : ScopeScreen(app, category),
     );
   }
 
   Widget _categoryGrid() {
     if (!Platform.isIOS) {
       const categories = [
-        (Scope.videos, Icons.videocam_outlined, Color(0xFF078CA6)),
-        (Scope.screenshots, Icons.screenshot_outlined, Color(0xFF6C4BEF)),
-        (Scope.selfies, Icons.face_outlined, Color(0xFFE8863A)),
-        (Scope.live, Icons.motion_photos_on_outlined, Color(0xFF3978DD)),
+        (Scope.screenshots, Icons.screenshot_outlined, Color(0xff8054DA)),
+        (Scope.videos, Icons.videocam_outlined, Color(0xff008f8b)),
+        (Scope.selfies, Icons.face_outlined, Color(0xffe8567e)),
+        (Scope.live, Icons.motion_photos_on_outlined, Color(0xff1269ee)),
       ];
       return FutureBuilder<List<int>>(
         future: localCategoryCounts,
@@ -3153,9 +2889,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   label: categories[index].$1.label,
                   count: counts[index],
                   accent: categories[index].$3,
-                  onTap: () => _open(ScopeScreen(app, categories[index].$1)),
+                  onTap: () => _openCategory(categories[index].$1),
                 ),
-            _similarCategoryTile(),
           ]);
         },
       );
@@ -3170,38 +2905,10 @@ class _HomeScreenState extends State<HomeScreen> {
           );
         }
         final categories = snapshot.data ?? const <SystemCategorySummary>[];
-        return _compactCategoryList([
-          ...categories.map(_systemCategoryTile),
-          _similarCategoryTile(),
-        ]);
+        return _compactCategoryList([...categories.map(_systemCategoryTile)]);
       },
     );
   }
-
-  Widget _homeHeader() => Stack(
-    key: const Key('home-shortcuts'),
-    children: [
-      Positioned.fill(
-        child: Image.asset(
-          'assets/home-header-background.png',
-          key: const Key('home-header-background'),
-          fit: BoxFit.cover,
-          alignment: Alignment.topCenter,
-          excludeFromSemantics: true,
-        ),
-      ),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-        child: Column(
-          children: [
-            _reviewHero(),
-            const SizedBox(height: 12),
-            _homeQueueShortcut(),
-          ],
-        ),
-      ),
-    ],
-  );
 
   Widget _home() => ListView(
     key: const Key('home-scroll'),
@@ -3212,7 +2919,10 @@ class _HomeScreenState extends State<HomeScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 20),
         child: _brandHeader(),
       ),
-      _homeHeader(),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+        child: _homeHeader(),
+      ),
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 20),
         child: Column(
@@ -3238,9 +2948,22 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
               ),
-            _sectionTitle('照片总览', topPadding: 26),
             _allMediaCategoryTile(),
-            _sectionTitle('分类整理'),
+            _skyHeading(
+              '分类整理',
+              InkWell(
+                onTap: () {
+                  _ensureAlbumsLoaded();
+                  setState(() {
+                    tab = 1;
+                    byMonth = true;
+                  });
+                },
+                child: _skyLink('按月整理', icon: Icons.calendar_month_outlined),
+              ),
+            ),
+            _similarCategoryTile(),
+            const SizedBox(height: 10),
             _categoryGrid(),
             if (Platform.isAndroid)
               const Padding(
@@ -3334,7 +3057,7 @@ class _HomeScreenState extends State<HomeScreen> {
           height: 176,
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: _secondarySystemBackground,
+            color: _card(context),
             borderRadius: BorderRadius.circular(14),
           ),
           child: Row(
@@ -3366,7 +3089,6 @@ class _HomeScreenState extends State<HomeScreen> {
                       '全部照片与视频',
                       maxLines: 2,
                       style: TextStyle(
-                        color: _primaryLabel,
                         fontSize: 17,
                         height: 1.12,
                         fontWeight: FontWeight.w600,
@@ -3412,18 +3134,8 @@ class _HomeScreenState extends State<HomeScreen> {
       return ListView(
         padding: const EdgeInsets.fromLTRB(20, 4, 20, 112),
         children: [
-          const Text(
-            '相册',
-            key: Key('albums-large-title'),
-            style: TextStyle(
-              color: _primaryLabel,
-              fontSize: 34,
-              height: 1.08,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -0.8,
-            ),
-          ),
-          const SizedBox(height: 22),
+          _albumTitle(),
+          const SizedBox(height: 16),
           _albumAllMediaHero(),
           if (snapshot.connectionState == ConnectionState.waiting)
             const Padding(
@@ -3445,7 +3157,28 @@ class _HomeScreenState extends State<HomeScreen> {
     },
   );
 
+  Widget _albumTitle() => Row(
+    children: [
+      const Expanded(
+        child: Text(
+          '相册',
+          key: Key('albums-large-title'),
+          style: TextStyle(fontSize: 27, fontWeight: FontWeight.w800),
+        ),
+      ),
+      SegmentedButton<bool>(
+        showSelectedIcon: false,
+        segments: const [
+          ButtonSegment(value: true, label: Text('按月')),
+          ButtonSegment(value: false, label: Text('相簿')),
+        ],
+        selected: {byMonth},
+        onSelectionChanged: (v) => setState(() => byMonth = v.first),
+      ),
+    ],
+  );
   Widget _albums() {
+    if (byMonth) return _MonthShelf(app, header: _albumTitle(), onOpen: _open);
     _ensureAlbumsLoaded();
     return _albumCategories();
   }
@@ -3586,8 +3319,7 @@ class _HomeScreenState extends State<HomeScreen> {
         '我的',
         key: Key('profile-large-title'),
         style: TextStyle(
-          color: _primaryLabel,
-          fontSize: 34,
+          fontSize: 27,
           height: 1.08,
           fontWeight: FontWeight.w700,
           letterSpacing: -0.8,
@@ -3674,16 +3406,30 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) => AnnotatedRegion<SystemUiOverlayStyle>(
-    value: SystemUiOverlayStyle.dark.copyWith(
+    value: _skyOverlay(context).copyWith(
       statusBarColor: Colors.transparent,
       systemStatusBarContrastEnforced: false,
     ),
     child: Scaffold(
-      backgroundColor: _systemBackground,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       extendBody: true,
       body: Stack(
         fit: StackFit.expand,
         children: [
+          if (tab == 0)
+            Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    center: Alignment.topRight,
+                    radius: 1.0,
+                    colors: _night(context)
+                        ? const [Color(0xFF193E6B), Color(0xFF101723)]
+                        : const [Color(0xFFC9E7FF), Color(0xFFF4F7FC)],
+                  ),
+                ),
+              ),
+            ),
           const Positioned(
             left: 0,
             right: 0,
@@ -3715,8 +3461,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 destinations: const [
                   NavigationDestination(
                     key: Key('home-tab'),
-                    icon: Icon(Icons.photo_library_outlined),
-                    selectedIcon: _SelectedNavIcon(Icons.photo_library_rounded),
+                    icon: Icon(Icons.home_outlined),
+                    selectedIcon: _SelectedNavIcon(Icons.home_rounded),
                     label: '首页',
                   ),
                   NavigationDestination(
@@ -4094,23 +3840,20 @@ class _SystemAlbumScreenState extends State<SystemAlbumScreen> {
 
   Future<void> _queueSelected() async {
     if (queueing || selected.isEmpty) return;
+    final requested = selected.length;
     setState(() => queueing = true);
-    final items = selected.values.toList();
     try {
-      for (final item in items) {
-        await widget.app.store.act(scope, item, ReviewAction.delete);
-      }
+      final items = await widget.app.queueBatch(scope, selected.values);
+      final added = items.map((item) => item.id).toSet();
       if (!mounted) return;
       setState(() {
-        records = records
-            ?.where((item) => !selected.containsKey(item.id))
-            .toList();
+        records = records?.where((item) => !added.contains(item.id)).toList();
         total = records?.length ?? 0;
         selected.clear();
         selecting = false;
       });
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已将 ${items.length} 项加入待删除队列，可在队列中复核。')),
+        SnackBar(content: Text(_batchMessage(items.length, requested))),
       );
     } finally {
       if (mounted) setState(() => queueing = false);
@@ -4636,7 +4379,30 @@ class _SimilarPhotoGroupCardState extends State<_SimilarPhotoGroupCard> {
 
   String get itemSignature => widget.group.items.map((item) => item.id).join();
 
-  MediaRecord get keeper => recommendedSimilarPhotoKeeper(widget.group.items);
+  MediaRecord? chosenKeeper;
+  MediaRecord get keeper =>
+      chosenKeeper ?? recommendedSimilarPhotoKeeper(widget.group.items);
+  Future<void> _compare() async {
+    final result = await Navigator.push<MediaRecord>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => _CompareScreen(widget.app, widget.group.items, keeper),
+      ),
+    );
+    if (!mounted ||
+        result == null ||
+        !widget.group.items.any((m) => m.id == result.id)) {
+      return;
+    }
+    setState(() {
+      chosenKeeper = result;
+      selected
+        ..clear()
+        ..addAll(
+          widget.group.items.where((m) => m.id != result.id).map((m) => m.id),
+        );
+    });
+  }
 
   @override
   void initState() {
@@ -4649,6 +4415,7 @@ class _SimilarPhotoGroupCardState extends State<_SimilarPhotoGroupCard> {
     super.didUpdateWidget(oldWidget);
     final oldSignature = oldWidget.group.items.map((item) => item.id).join();
     if (oldSignature != itemSignature) {
+      chosenKeeper = null;
       selected.clear();
       sizes = null;
       _loadSizes();
@@ -4664,6 +4431,7 @@ class _SimilarPhotoGroupCardState extends State<_SimilarPhotoGroupCard> {
   }
 
   void _toggle(String id) => setState(() {
+    if (id == chosenKeeper?.id) return;
     selected.contains(id) ? selected.remove(id) : selected.add(id);
   });
 
@@ -4689,13 +4457,21 @@ class _SimilarPhotoGroupCardState extends State<_SimilarPhotoGroupCard> {
     setState(() => queueing = true);
     try {
       final scope = Scope('similar:${widget.group.items.first.id}', '相似照片');
-      for (final item in items) {
-        await widget.app.store.act(scope, item, ReviewAction.delete);
-      }
+      final added = await widget.app.queueBatch(
+        scope,
+        items.where((m) => m.id != chosenKeeper?.id),
+      );
       if (!mounted) return;
       setState(selected.clear);
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('已加入待删除队列')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            added.length == items.length
+                ? '已加入待删除队列'
+                : _batchMessage(added.length, items.length),
+          ),
+        ),
+      );
     } finally {
       if (mounted) setState(() => queueing = false);
     }
@@ -4736,7 +4512,7 @@ class _SimilarPhotoGroupCardState extends State<_SimilarPhotoGroupCard> {
     final allRestSelected = rest.every((item) => selected.contains(item.id));
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: _secondarySystemBackground,
+        color: _card(context),
         borderRadius: BorderRadius.circular(22),
       ),
       child: Padding(
@@ -4815,14 +4591,14 @@ class _SimilarPhotoGroupCardState extends State<_SimilarPhotoGroupCard> {
                                 color: const Color(0xD9000000),
                                 borderRadius: BorderRadius.circular(999),
                               ),
-                              child: const Padding(
-                                padding: EdgeInsets.symmetric(
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
                                   horizontal: 7,
                                   vertical: 4,
                                 ),
                                 child: Text(
-                                  '推荐保留',
-                                  style: TextStyle(
+                                  chosenKeeper == null ? '推荐保留' : '锁定保留',
+                                  style: const TextStyle(
                                     color: Colors.white,
                                     fontSize: 11,
                                     fontWeight: FontWeight.w600,
@@ -4853,6 +4629,14 @@ class _SimilarPhotoGroupCardState extends State<_SimilarPhotoGroupCard> {
               ),
             ),
             const SizedBox(height: 12),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: queueing ? null : _compare,
+                icon: const Icon(Icons.compare_outlined),
+                label: const Text('双图对比'),
+              ),
+            ),
             Text(
               _spaceSummary(),
               style: const TextStyle(color: _secondaryLabel, fontSize: 13),
@@ -4959,6 +4743,10 @@ class _ScopeScreenState extends State<ScopeScreen> {
     final pending = widget.app.downAction == DownSwipeAction.pending
         ? await widget.app.store.count(widget.scope, pendingOnly: true)
         : 0;
+    final monthly = widget.scope.key.startsWith('month:') && !pendingOnly;
+    if (monthly && focusId == null && !widget.startReview) {
+      focusId = await widget.app.store.anchor(widget.scope);
+    }
     final focus = focusId == null
         ? null
         : await widget.app.store.positionOf(
@@ -4970,7 +4758,9 @@ class _ScopeScreenState extends State<ScopeScreen> {
     setState(() {
       count = total;
       pendingCount = pending;
-      focusedIndex = focus != null && focus >= 0 ? focus : null;
+      focusedIndex = focus != null && focus >= 0 && focus < total
+          ? focus
+          : null;
     });
     if (focusedIndex != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -5077,17 +4867,15 @@ class _ScopeScreenState extends State<ScopeScreen> {
   Future<void> _queueSelected() async {
     if (queueing || selected.isEmpty) return;
     setState(() => queueing = true);
-    final items = selected.values.toList();
+    final requested = selected.length;
     try {
-      for (final item in items) {
-        await widget.app.store.act(widget.scope, item, ReviewAction.delete);
-      }
+      final items = await widget.app.queueBatch(widget.scope, selected.values);
       if (!mounted) return;
       setState(_leaveSelection);
       await _refresh();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已将 ${items.length} 项加入待删除队列，可在队列中复核。')),
+        SnackBar(content: Text(_batchMessage(items.length, requested))),
       );
     } finally {
       if (mounted) setState(() => queueing = false);
@@ -5215,6 +5003,28 @@ class _ScopeScreenState extends State<ScopeScreen> {
                   ),
                 ),
             ],
+            if (focusedIndex == index &&
+                widget.scope.key.startsWith('month:') &&
+                !selecting)
+              const Positioned(
+                bottom: 4,
+                left: 3,
+                right: 3,
+                child: IgnorePointer(
+                  child: ColoredBox(
+                    color: _skyBlue,
+                    child: Center(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          '上次看到',
+                          style: TextStyle(color: Colors.white, fontSize: 11),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             if (focusedIndex == index)
               Positioned.fill(
                 child: IgnorePointer(
@@ -5222,10 +5032,7 @@ class _ScopeScreenState extends State<ScopeScreen> {
                     key: Key('focused-scope-item-$index'),
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(4),
-                      border: Border.all(
-                        color: const Color(0xFFE9A23B),
-                        width: 3,
-                      ),
+                      border: Border.all(color: _skyBlue, width: 3),
                     ),
                   ),
                 ),
@@ -5400,7 +5207,7 @@ class _ScopeScreenState extends State<ScopeScreen> {
     extendBody: true,
     extendBodyBehindAppBar: true,
     appBar: _UnifiedAppBar(
-      title: showingAlbums ? '相册' : widget.scope.label,
+      title: showingAlbums ? '相册' : _scopeName(widget.scope),
       subtitle: showingAlbums
           ? '按相册浏览'
           : selecting
@@ -5453,6 +5260,42 @@ class _ScopeScreenState extends State<ScopeScreen> {
                   size: 18,
                 ),
                 label: Text(pendingOnly ? '返回全部' : '待定 $pendingCount'),
+              ),
+            ),
+          ),
+        if (widget.scope.key.startsWith('month:') && !pendingOnly && !selecting)
+          Positioned(
+            left: 16,
+            right: 16,
+            bottom: 0,
+            child: SafeArea(
+              top: false,
+              minimum: const EdgeInsets.only(bottom: 10),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: count == 0 ? null : () => _open(null),
+                      icon: const Icon(Icons.arrow_forward_rounded),
+                      label: Text(
+                        focusedIndex == null
+                            ? '逐张整理'
+                            : '从第 ${focusedIndex! + 1} 项继续',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton.filledTonal(
+                    tooltip: '本月回顾',
+                    icon: const Icon(Icons.insights_outlined),
+                    onPressed: () async {
+                      await _monthSummary(context, widget.app, widget.scope);
+                      if (mounted) await _refresh();
+                    },
+                  ),
+                ],
               ),
             ),
           ),
@@ -5521,7 +5364,7 @@ class _LibraryControlItem extends StatelessWidget {
             Text(
               label,
               style: TextStyle(
-                color: selected ? _primaryLabel : _secondaryLabel,
+                color: selected ? _ink(context) : _muted(context),
                 fontSize: 15,
                 fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
               ),
@@ -5850,7 +5693,20 @@ class ReviewScreen extends StatefulWidget {
 
 class _ReviewScreenState extends State<ReviewScreen>
     with TickerProviderStateMixin {
-  static const reviewBackground = _systemBackground;
+  bool immersive = false;
+  Color get reviewBackground =>
+      immersive ? Colors.black : Theme.of(context).scaffoldBackgroundColor;
+  EdgeInsets _mediaInsets(BuildContext context) {
+    if (immersive) return EdgeInsets.zero;
+    final safe = MediaQuery.paddingOf(context);
+    return EdgeInsets.fromLTRB(
+      16,
+      safe.top + 72,
+      16,
+      safe.bottom + (MediaQuery.sizeOf(context).height > 570 ? 181 : 114),
+    );
+  }
+
   static const _horizontalFlingVelocity = 700.0;
   static const _verticalFlingVelocity = 900.0;
   static const _undoFlingVelocity = 1200.0;
@@ -5986,7 +5842,7 @@ class _ReviewScreenState extends State<ReviewScreen>
                     child: Text(
                       message,
                       style: const TextStyle(
-                        color: _primaryLabel,
+                        color: Colors.black,
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
                         decoration: TextDecoration.none,
@@ -6842,7 +6698,7 @@ class _ReviewScreenState extends State<ReviewScreen>
                   autoplay: false,
                   previewBytes: incomingPreview,
                   controlsVisible: false,
-                  contentPadding: _immersiveMediaPadding(context),
+                  contentPadding: _mediaInsets(context),
                 ),
               ),
             Transform.translate(
@@ -6857,8 +6713,8 @@ class _ReviewScreenState extends State<ReviewScreen>
                   key: ValueKey(item.id),
                   previewBytes: currentPreview,
                   controlsVisible: zoom <= 1.001,
-                  videoProgressBottom: 142,
-                  contentPadding: _immersiveMediaPadding(context),
+                  videoProgressBottom: immersive ? 80 : 183,
+                  contentPadding: _mediaInsets(context),
                   onControlInteractionChanged: (active) {
                     if (!mounted || videoControlInteracting == active) return;
                     setState(() => videoControlInteracting = active);
@@ -6887,7 +6743,7 @@ class _ReviewScreenState extends State<ReviewScreen>
                       autoplay: false,
                       previewBytes: returning.preview,
                       controlsVisible: false,
-                      contentPadding: _immersiveMediaPadding(context),
+                      contentPadding: _mediaInsets(context),
                     ),
                   ),
                 ),
@@ -6956,7 +6812,7 @@ class _ReviewScreenState extends State<ReviewScreen>
                           borderRadius: BorderRadius.circular(6),
                           border: Border.all(
                             color: selected
-                                ? Colors.white
+                                ? _systemBlue
                                 : const Color(0x6699A7BC),
                             width: selected ? 3 : 0.8,
                           ),
@@ -7016,7 +6872,7 @@ class _ReviewScreenState extends State<ReviewScreen>
         context: context,
         useSafeArea: true,
         showDragHandle: true,
-        backgroundColor: _secondarySystemBackground,
+        backgroundColor: _card(context),
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
         ),
@@ -7029,7 +6885,6 @@ class _ReviewScreenState extends State<ReviewScreen>
               Text(
                 item.type == 2 ? '视频详情' : '照片详情',
                 style: const TextStyle(
-                  color: _primaryLabel,
                   fontSize: 22,
                   fontWeight: FontWeight.w700,
                 ),
@@ -7073,11 +6928,7 @@ class _ReviewScreenState extends State<ReviewScreen>
           child: Text(
             value,
             textAlign: TextAlign.right,
-            style: const TextStyle(
-              color: _primaryLabel,
-              fontSize: 15,
-              fontWeight: FontWeight.w600,
-            ),
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
           ),
         ),
       ],
@@ -7088,11 +6939,14 @@ class _ReviewScreenState extends State<ReviewScreen>
   Widget build(BuildContext context) {
     final item = current;
     final content = AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle.dark.copyWith(
-        statusBarColor: Colors.transparent,
-        systemNavigationBarColor: reviewBackground,
-        systemNavigationBarIconBrightness: Brightness.dark,
-      ),
+      value: (immersive ? SystemUiOverlayStyle.light : _skyOverlay(context))
+          .copyWith(
+            statusBarColor: Colors.transparent,
+            systemNavigationBarColor: reviewBackground,
+            systemNavigationBarIconBrightness: immersive || _night(context)
+                ? Brightness.light
+                : Brightness.dark,
+          ),
       child: Scaffold(
         backgroundColor: reviewBackground,
         body: Stack(
@@ -7107,11 +6961,7 @@ class _ReviewScreenState extends State<ReviewScreen>
                   ),
                   child: const Text(
                     '本范围已整理完成',
-                    style: TextStyle(
-                      color: _appleGlassForeground,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                    ),
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
                   ),
                 ),
               )
@@ -7152,7 +7002,6 @@ class _ReviewScreenState extends State<ReviewScreen>
                                     ? '$total / $total'
                                     : '${index + 1} / $total',
                                 style: const TextStyle(
-                                  color: _appleGlassForeground,
                                   fontSize: 14,
                                   fontWeight: FontWeight.w600,
                                   letterSpacing: 0.2,
@@ -7239,7 +7088,7 @@ class _ReviewScreenState extends State<ReviewScreen>
                                     horizontal: 6,
                                   ),
                                   decoration: BoxDecoration(
-                                    color: _systemRed,
+                                    color: _systemBlue,
                                     borderRadius: BorderRadius.circular(999),
                                     border: Border.all(
                                       color: Colors.white,
@@ -7261,12 +7110,68 @@ class _ReviewScreenState extends State<ReviewScreen>
                           ],
                         ),
                       ),
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        bottom: 58,
-                        child: _filmstrip(),
-                      ),
+                      if (!immersive)
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: MediaQuery.sizeOf(context).height > 570
+                              ? 97
+                              : 56,
+                          child: _filmstrip(),
+                        ),
+                      if (item != null)
+                        Positioned(
+                          left: 2,
+                          right: 2,
+                          bottom: MediaQuery.sizeOf(context).height > 570
+                              ? (immersive ? 68 : 149)
+                              : null,
+                          top: MediaQuery.sizeOf(context).height > 570
+                              ? null
+                              : 58,
+                          child: Row(
+                            children: [
+                              _glassIcon(
+                                key: const Key('toggle-immersive'),
+                                tooltip: immersive ? '退出全屏' : '全屏查看',
+                                icon: immersive
+                                    ? Icons.fullscreen_exit
+                                    : Icons.fullscreen,
+                                diameter: 38,
+                                onPressed: () =>
+                                    setState(() => immersive = !immersive),
+                              ),
+                              const Spacer(),
+                              _glassIcon(
+                                key: const Key('media-details-control'),
+                                tooltip: item.type == 2 ? '视频详情' : '照片详情',
+                                icon: Icons.info_outline_rounded,
+                                diameter: 38,
+                                onPressed: busy
+                                    ? null
+                                    : () => _showMediaDetails(item),
+                              ),
+                            ],
+                          ),
+                        ),
+                      if (!immersive && MediaQuery.sizeOf(context).height > 570)
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 62,
+                          child: Center(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                '左右浏览   ·   上滑待删除   ·   下滑${widget.pendingOnly ? "返回" : widget.app.downAction.label}',
+                                style: TextStyle(
+                                  color: _muted(context),
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       if (undoCandidate != null && undoPullProgress >= 1)
                         Positioned(
                           key: const Key('undo-release-hint'),
@@ -7282,7 +7187,6 @@ class _ReviewScreenState extends State<ReviewScreen>
                               child: const Text(
                                 '松开撤回上一张',
                                 style: TextStyle(
-                                  color: _appleGlassForeground,
                                   fontSize: 14,
                                   fontWeight: FontWeight.w700,
                                 ),
@@ -7293,8 +7197,47 @@ class _ReviewScreenState extends State<ReviewScreen>
                       Align(
                         alignment: Alignment.bottomCenter,
                         child: Row(
-                          mainAxisSize: MainAxisSize.min,
                           children: [
+                            _glassIcon(
+                              key: const Key('undo-control'),
+                              tooltip: '撤销上一步',
+                              icon: Icons.undo_rounded,
+                              onPressed: busy || undoHistory.isEmpty
+                                  ? null
+                                  : _undo,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: FilledButton.icon(
+                                key: const Key('sky-mark-delete'),
+                                style: FilledButton.styleFrom(
+                                  minimumSize: const Size.fromHeight(50),
+                                  backgroundColor: _skyBlue,
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                  ),
+                                ),
+                                onPressed: busy || item == null
+                                    ? null
+                                    : () => _act(ReviewAction.delete),
+                                icon: const Icon(
+                                  Icons.arrow_upward_rounded,
+                                  size: 20,
+                                ),
+                                label: const FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    '加入待删除',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 16,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
                             if (widget.pendingOnly)
                               _glassIcon(
                                 key: const Key('pending-restore-control'),
@@ -7318,24 +7261,6 @@ class _ReviewScreenState extends State<ReviewScreen>
                                     ? const Color(0xD9E9A23B)
                                     : _appleGlass,
                               ),
-                            const SizedBox(width: 10),
-                            _glassIcon(
-                              key: const Key('media-details-control'),
-                              tooltip: item?.type == 2 ? '视频详情' : '照片详情',
-                              icon: Icons.info_outline_rounded,
-                              onPressed: busy || item == null
-                                  ? null
-                                  : () => _showMediaDetails(item),
-                            ),
-                            const SizedBox(width: 10),
-                            _glassIcon(
-                              key: const Key('undo-control'),
-                              tooltip: '撤销上一步',
-                              icon: Icons.undo_rounded,
-                              onPressed: busy || undoHistory.isEmpty
-                                  ? null
-                                  : _undo,
-                            ),
                           ],
                         ),
                       ),
@@ -7738,7 +7663,7 @@ class _MediaViewState extends State<MediaView> {
                   ],
                 ),
                 child: ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
+                  borderRadius: BorderRadius.circular(19),
                   child: Stack(
                     alignment: Alignment.center,
                     children: [
@@ -7810,6 +7735,33 @@ class QueueScreen extends StatefulWidget {
 class _QueueScreenState extends State<QueueScreen> {
   List<Map<String, Object?>> rows = [];
   final selected = <String>{};
+  bool large = false;
+  String? focused;
+  final Map<String, int> sizes = {};
+  int sizeRevision = 0;
+  Future<void> _loadSizes() async {
+    final rev = ++sizeRevision;
+    final ids = rows
+        .map((r) => r['media_id'] as String)
+        .where((id) => !sizes.containsKey(id))
+        .toList();
+    for (var start = 0; start < ids.length; start += 48) {
+      if (!mounted || rev != sizeRevision) return;
+      final result = await widget.app.media.mediaSizes(
+        ids.skip(start).take(48),
+      );
+      if (!mounted || rev != sizeRevision) return;
+      setState(() => sizes.addAll(result));
+    }
+  }
+
+  void _pick(String id) {
+    if (busy) return;
+    setState(() {
+      if (!selected.remove(id)) selected.add(id);
+    });
+  }
+
   final queueGridKey = GlobalKey();
   final queueScroll = ScrollController();
   bool busy = false;
@@ -7856,7 +7808,7 @@ class _QueueScreenState extends State<QueueScreen> {
     if (local.dx < 8 || local.dx > box.size.width - 8 || local.dy < 0) {
       return null;
     }
-    final columns = _photoGridColumnCount(box.size.width);
+    final columns = _queueColumns(box.size.width);
     const spacing = 4.0;
     final extent = (box.size.width - 16 - spacing * (columns - 1)) / columns;
     final stride = extent + spacing;
@@ -7970,8 +7922,11 @@ class _QueueScreenState extends State<QueueScreen> {
     if (mounted) {
       setState(() {
         rows = latest;
-        selected.removeWhere((id) => !rows.any((row) => row['media_id'] == id));
+        final ids = rows.map((r) => r['media_id'] as String).toSet();
+        selected.retainAll(ids);
+        if (!ids.contains(focused)) focused = ids.firstOrNull;
       });
+      unawaited(_loadSizes());
     }
   }
 
@@ -8019,18 +7974,61 @@ class _QueueScreenState extends State<QueueScreen> {
     if (busy) return false;
     final ids = targets.toSet().toList();
     if (ids.isEmpty) return false;
+    if (ids.length > 1 && widget.app.protectFavorites) {
+      setState(() => busy = true);
+      try {
+        final excluded = await widget.app.protectedIds(ids);
+        if (!mounted) return false;
+        if (ids.any(excluded.contains)) {
+          setState(() => selected.removeAll(excluded));
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('已取消勾选收藏或不可访问的项目，请核对后再继续。')),
+          );
+          return false;
+        }
+      } finally {
+        if (mounted) setState(() => busy = false);
+      }
+    }
     final usesTrash = await widget.app.media.usesRecoverableTrash();
     if (!mounted) return false;
     final accepted = await showAdaptiveDialog<bool>(
       context: context,
       builder: (context) => AlertDialog.adaptive(
         title: Text('删除 ${ids.length} 项？'),
-        content: Text(
-          Platform.isIOS
-              ? '将再次弹出系统确认。iCloud 照片开启时，删除也可能同步到同一 Apple 账户的其他设备。移入最近删除不等于立即释放空间。'
-              : usesTrash
-              ? '将再次弹出系统确认。媒体将移入设备回收站，具体保留时间由系统决定；移入回收站不等于立即释放空间。'
-              : 'Android 10 不提供批量删除授权或统一的媒体回收站，系统会逐项请求删除。确认后将永久删除所选媒体，此操作无法在本应用中恢复。',
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                width: 270,
+                height: 70,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: ids.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 5),
+                  itemBuilder: (_, i) => SizedBox(
+                    width: 61,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(9),
+                      child: MediaThumb(widget.app.media, ids[i]),
+                    ),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Text('已选 ${ids.length} 项${_sizeSuffix(ids, sizes)}'),
+              ),
+              Text(
+                Platform.isIOS
+                    ? '将再次弹出系统确认。iCloud 照片开启时，删除也可能同步到同一 Apple 账户的其他设备。移入最近删除不等于立即释放空间。'
+                    : usesTrash
+                    ? '将再次弹出系统确认。媒体将移入设备回收站，具体保留时间由系统决定；移入回收站不等于立即释放空间。'
+                    : 'Android 10 不提供批量删除授权或统一的媒体回收站，系统会逐项请求删除。确认后将永久删除所选媒体，此操作无法在本应用中恢复。',
+              ),
+            ],
+          ),
         ),
         actions: [
           TextButton(
@@ -8164,9 +8162,7 @@ class _QueueScreenState extends State<QueueScreen> {
                           );
                         }
                       }),
-                style: TextButton.styleFrom(
-                  foregroundColor: _appleGlassForeground,
-                ),
+                style: TextButton.styleFrom(foregroundColor: _skyBlue),
                 child: Text(
                   rows.isNotEmpty && selected.length == rows.length
                       ? '取消全选'
@@ -8212,177 +8208,257 @@ class _QueueScreenState extends State<QueueScreen> {
                 )
               : Stack(
                   children: [
-                    GridView.builder(
-                      key: queueGridKey,
-                      controller: queueScroll,
-                      physics: selectionPointer == null
-                          ? null
-                          : const NeverScrollableScrollPhysics(),
-                      padding: EdgeInsets.fromLTRB(
-                        8,
-                        _appHeaderInset(context) + 52,
-                        8,
-                        0,
-                      ),
-                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: _photoGridColumnCount(
-                          MediaQuery.sizeOf(context).width,
+                    if (large)
+                      Positioned.fill(
+                        top: _appHeaderInset(context) + 52,
+                        child: _QueueFocus(
+                          app: widget.app,
+                          rows: rows,
+                          focus: focused!,
+                          selected: selected,
+                          busy: busy,
+                          onFocus: (id) => setState(() => focused = id),
+                          onPick: _pick,
+                          onOpen: _openPreview,
+                          onGroup: (ids) => setState(() {
+                            if (ids.every(selected.contains)) {
+                              selected.removeAll(ids);
+                            } else {
+                              selected.addAll(ids);
+                            }
+                          }),
                         ),
-                        mainAxisSpacing: 4,
-                        crossAxisSpacing: 4,
-                      ),
-                      itemCount: rows.length,
-                      itemBuilder: (context, index) {
-                        final row = rows[index];
-                        final id = row['media_id'] as String;
-                        return ClipRRect(
-                          key: ValueKey('queue-item-$id'),
-                          borderRadius: BorderRadius.circular(4),
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              GestureDetector(
-                                onTap: () => _openPreview(id),
-                                child: MediaThumb(
-                                  widget.app.media,
-                                  id,
-                                  width: 360,
-                                  height: 360,
-                                ),
-                              ),
-                              Positioned(
-                                right: 0,
-                                top: 2,
-                                child: Listener(
-                                  key: ValueKey('queue-select-$id'),
-                                  onPointerDown: (event) =>
-                                      _selectionPointerDown(index, event),
-                                  onPointerMove: _selectionPointerMove,
-                                  onPointerUp: _selectionPointerEnd,
-                                  onPointerCancel: _selectionPointerEnd,
-                                  child: SizedBox.square(
-                                    dimension: 44,
-                                    child: Transform.scale(
-                                      scale: 0.95,
-                                      child: Checkbox(
-                                        value: selected.contains(id),
-                                        visualDensity: VisualDensity.compact,
-                                        materialTapTargetSize:
-                                            MaterialTapTargetSize.shrinkWrap,
-                                        fillColor:
-                                            WidgetStateProperty.resolveWith(
-                                              (states) =>
-                                                  states.contains(
-                                                    WidgetState.selected,
-                                                  )
-                                                  ? Theme.of(context)
-                                                        .colorScheme
-                                                        .primary
-                                                  : Colors.black45,
-                                            ),
-                                        side: const BorderSide(
-                                          color: Colors.white,
-                                        ),
-                                        onChanged: (value) {
-                                          if (suppressCheckboxId == id) return;
-                                          setState(() {
-                                            if (value == true) {
-                                              selected.add(id);
-                                            } else {
-                                              selected.remove(id);
-                                            }
-                                          });
-                                        },
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              if (row['status'] == 'unknown' ||
-                                  row['status'] == 'missing')
-                                Positioned(
-                                  left: 5,
-                                  top: 5,
-                                  child: DecoratedBox(
-                                    decoration: BoxDecoration(
-                                      color: Colors.black54,
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 7,
-                                        vertical: 3,
-                                      ),
-                                      child: Text(
-                                        row['status'] == 'missing'
-                                            ? '不可访问'
-                                            : '待核对',
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                            ],
+                      )
+                    else
+                      GridView.builder(
+                        key: queueGridKey,
+                        controller: queueScroll,
+                        physics: selectionPointer == null
+                            ? null
+                            : const NeverScrollableScrollPhysics(),
+                        padding: EdgeInsets.fromLTRB(
+                          8,
+                          _appHeaderInset(context) + 52,
+                          8,
+                          0,
+                        ),
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: _queueColumns(
+                            MediaQuery.sizeOf(context).width,
                           ),
-                        );
-                      },
-                    ),
+                          mainAxisSpacing: 4,
+                          crossAxisSpacing: 4,
+                        ),
+                        itemCount: rows.length,
+                        itemBuilder: (context, index) {
+                          final row = rows[index];
+                          final id = row['media_id'] as String;
+                          return ClipRRect(
+                            key: ValueKey('queue-item-$id'),
+                            borderRadius: BorderRadius.circular(12),
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                GestureDetector(
+                                  onTap: () => _openPreview(id),
+                                  child: MediaThumb(
+                                    widget.app.media,
+                                    id,
+                                    width: 360,
+                                    height: 360,
+                                  ),
+                                ),
+                                if (row['type'] == 2)
+                                  Positioned(
+                                    right: 5,
+                                    bottom: 5,
+                                    child: _VideoDurationBadge(
+                                      (row['duration'] as int?) ?? 0,
+                                    ),
+                                  ),
+                                Positioned(
+                                  right: 0,
+                                  top: 2,
+                                  child: Listener(
+                                    key: ValueKey('queue-select-$id'),
+                                    onPointerDown: (event) =>
+                                        _selectionPointerDown(index, event),
+                                    onPointerMove: _selectionPointerMove,
+                                    onPointerUp: _selectionPointerEnd,
+                                    onPointerCancel: _selectionPointerEnd,
+                                    child: SizedBox.square(
+                                      dimension: 44,
+                                      child: Transform.scale(
+                                        scale: 0.95,
+                                        child: Checkbox(
+                                          value: selected.contains(id),
+                                          visualDensity: VisualDensity.compact,
+                                          materialTapTargetSize:
+                                              MaterialTapTargetSize.shrinkWrap,
+                                          fillColor:
+                                              WidgetStateProperty.resolveWith(
+                                                (states) =>
+                                                    states.contains(
+                                                      WidgetState.selected,
+                                                    )
+                                                    ? Theme.of(context)
+                                                          .colorScheme
+                                                          .primary
+                                                    : Colors.black45,
+                                              ),
+                                          side: const BorderSide(
+                                            color: Colors.white,
+                                          ),
+                                          onChanged: (value) {
+                                            if (suppressCheckboxId == id) {
+                                              return;
+                                            }
+                                            setState(() {
+                                              if (value == true) {
+                                                selected.add(id);
+                                              } else {
+                                                selected.remove(id);
+                                              }
+                                            });
+                                          },
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                if (row['status'] == 'unknown' ||
+                                    row['status'] == 'missing')
+                                  Positioned(
+                                    left: 5,
+                                    top: 5,
+                                    child: DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        color: Colors.black54,
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 7,
+                                          vertical: 3,
+                                        ),
+                                        child: Text(
+                                          row['status'] == 'missing'
+                                              ? '不可访问'
+                                              : '待核对',
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                if (selected.contains(id))
+                                  Positioned.fill(
+                                    child: IgnorePointer(
+                                      child: DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          borderRadius: BorderRadius.circular(
+                                            12,
+                                          ),
+                                          border: Border.all(
+                                            width: 2.5,
+                                            color: _skyBlue,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
                     Positioned(
                       left: 16,
                       right: 16,
                       top: _appHeaderInset(context) + 4,
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: _GlassSurface(
-                          color: _appleGlass,
-                          radius: 15,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 8,
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                '共 ${rows.length} 项  ·  已选 ${selected.length} 项${_sizeSuffix(selected, sizes)}',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  color: _ink(context),
+                                ),
+                              ),
+                            ),
                           ),
-                          child: Text(
-                            '${rows.length} 项待复核 · 请确认后再交给系统处理',
-                            style: const TextStyle(color: _secondaryLabel),
+                          TextButton.icon(
+                            key: const Key('queue-mode'),
+                            onPressed: busy || selectionPointer != null
+                                ? null
+                                : () => setState(() => large = !large),
+                            icon: Icon(
+                              large
+                                  ? Icons.grid_view_rounded
+                                  : Icons.image_outlined,
+                              size: 18,
+                            ),
+                            label: Text(large ? '网格' : '大图'),
                           ),
-                        ),
+                        ],
                       ),
                     ),
                   ],
                 ),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-          child: Row(
-            children: [
-              Expanded(
-                flex: 2,
-                child: _GlassActionButton(
-                  buttonKey: const Key('queue-restore-selected'),
-                  icon: Icons.undo_rounded,
-                  label: '保留 ${selected.length} 项',
-                  onPressed: busy || selected.isEmpty
-                      ? null
-                      : () => _restore(selected.toList()),
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (rows.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Text(
+                      '仅删除勾选的项目，系统会再次确认',
+                      style: TextStyle(fontSize: 12, color: _muted(context)),
+                    ),
+                  ),
+                Row(
+                  children: [
+                    Expanded(
+                      flex: 2,
+                      child: _GlassActionButton(
+                        buttonKey: const Key('queue-restore-selected'),
+                        icon: Icons.undo_rounded,
+                        label: '保留 ${selected.length} 项',
+                        onPressed: busy || selected.isEmpty
+                            ? null
+                            : () => _restore(selected.toList()),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      flex: 3,
+                      child: _GlassActionButton(
+                        buttonKey: const Key('queue-delete-selected'),
+                        icon: Icons.delete_outline_rounded,
+                        label: busy ? '等待系统处理…' : '删除 ${selected.length} 项',
+                        foregroundColor: _systemRed,
+                        onPressed: busy || selected.isEmpty
+                            ? null
+                            : () => _process(selected),
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                flex: 3,
-                child: _GlassActionButton(
-                  buttonKey: const Key('queue-delete-selected'),
-                  icon: Icons.delete_outline_rounded,
-                  label: busy ? '等待系统处理…' : '删除 ${selected.length} 项',
-                  foregroundColor: _systemRed,
-                  onPressed: busy || selected.isEmpty
-                      ? null
-                      : () => _process(selected),
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ],
@@ -8706,7 +8782,6 @@ class _QueuePreviewScreenState extends State<QueuePreviewScreen>
                         '${index + 1} / ${ids.length}',
                         key: const Key('queue-preview-counter'),
                         style: const TextStyle(
-                          color: _appleGlassForeground,
                           fontSize: 14,
                           fontWeight: FontWeight.w600,
                         ),
@@ -8729,17 +8804,11 @@ class _QueuePreviewScreenState extends State<QueuePreviewScreen>
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: const [
-                                Icon(
-                                  Icons.keyboard_arrow_down_rounded,
-                                  color: _appleGlassForeground,
-                                ),
+                                Icon(Icons.keyboard_arrow_down_rounded),
                                 SizedBox(width: 5),
                                 Text(
                                   '左右滑动浏览 · 下滑返回',
-                                  style: TextStyle(
-                                    color: _appleGlassForeground,
-                                    fontWeight: FontWeight.w600,
-                                  ),
+                                  style: TextStyle(fontWeight: FontWeight.w600),
                                 ),
                               ],
                             ),
@@ -8798,6 +8867,8 @@ class SettingsScreen extends StatelessWidget {
       builder: (context, _) => ListView(
         padding: EdgeInsets.fromLTRB(16, _appHeaderInset(context) + 8, 16, 28),
         children: [
+          _SkySettings(app),
+          const SizedBox(height: 12),
           Card(
             margin: EdgeInsets.zero,
             child: Padding(
@@ -8830,7 +8901,7 @@ class SettingsScreen extends StatelessWidget {
                         foregroundColor: WidgetStateProperty.resolveWith(
                           (states) => states.contains(WidgetState.selected)
                               ? Colors.white
-                              : _primaryLabel,
+                              : _ink(context),
                         ),
                         textStyle: const WidgetStatePropertyAll(
                           TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
