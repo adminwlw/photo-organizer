@@ -307,21 +307,38 @@ class _QueueFocus extends StatelessWidget {
                         right: 6,
                         bottom: 6,
                         child: IconButton.filled(
+                          key: const Key('queue-large-toggle'),
+                          style: IconButton.styleFrom(
+                            backgroundColor: selected.contains(focus)
+                                ? _skyBlue
+                                : Colors.black45,
+                            foregroundColor: Colors.white,
+                          ),
                           onPressed: busy ? null : () => onPick(focus),
                           tooltip: selected.contains(focus) ? '取消勾选' : '勾选此项',
                           icon: Icon(
                             selected.contains(focus)
                                 ? Icons.check_circle
                                 : Icons.circle_outlined,
+                            color: Colors.white,
                           ),
                         ),
                       ),
                       Positioned(
                         top: 6,
                         right: 6,
-                        child: IconButton.filledTonal(
+                        child: IconButton.filled(
+                          key: const Key('queue-large-fullscreen'),
+                          tooltip: '全屏查看',
+                          style: IconButton.styleFrom(
+                            backgroundColor: Colors.black45,
+                            foregroundColor: Colors.white,
+                          ),
                           onPressed: busy ? null : () => onOpen(focus),
-                          icon: const Icon(Icons.fullscreen),
+                          icon: const Icon(
+                            Icons.fullscreen,
+                            color: Colors.white,
+                          ),
                         ),
                       ),
                     ],

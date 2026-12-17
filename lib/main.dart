@@ -8495,55 +8495,98 @@ class _QueueScreenState extends State<QueueScreen> {
     }
     final usesTrash = await widget.app.media.usesRecoverableTrash();
     if (!mounted) return false;
-    final accepted = await showAdaptiveDialog<bool>(
+    final accepted = await showModalBottomSheet<bool>(
       context: context,
-      builder: (context) => AlertDialog.adaptive(
-        title: Text('删除 ${ids.length} 项？'),
-        content: SingleChildScrollView(
+      useSafeArea: true,
+      showDragHandle: true,
+      isScrollControlled: true,
+      backgroundColor: _card(context),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+      ),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '删除 ${ids.length} 项？',
+                      style: TextStyle(
+                        fontSize: 21,
+                        fontWeight: FontWeight.w700,
+                        color: _ink(ctx),
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: '关闭',
+                    onPressed: () => Navigator.pop(ctx, false),
+                    icon: Icon(Icons.close_rounded, color: _muted(ctx)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
               SizedBox(
-                width: 270,
-                height: 70,
+                height: 86,
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
                   itemCount: ids.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 5),
+                  separatorBuilder: (_, _) => const SizedBox(width: 6),
                   itemBuilder: (_, i) => SizedBox(
-                    width: 61,
+                    width: 76,
                     child: ClipRRect(
-                      borderRadius: BorderRadius.circular(9),
+                      borderRadius: BorderRadius.circular(12),
                       child: MediaThumb(widget.app.media, ids[i]),
                     ),
                   ),
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                child: Text('已选 ${ids.length} 项${_sizeSuffix(ids, sizes)}'),
+              const SizedBox(height: 16),
+              Text(
+                '已选 ${ids.length} 项${_sizeSuffix(ids, sizes)}',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: _ink(ctx),
+                ),
               ),
+              const SizedBox(height: 8),
               Text(
                 Platform.isIOS
-                    ? '将再次弹出系统确认。iCloud 照片开启时，删除也可能同步到同一 Apple 账户的其他设备。移入最近删除不等于立即释放空间。'
+                    ? '下一步由系统确认。开启 iCloud 照片后，删除也可能同步到同一账户的其他设备。'
                     : usesTrash
-                    ? '将再次弹出系统确认。媒体将移入设备回收站，具体保留时间由系统决定；移入回收站不等于立即释放空间。'
-                    : 'Android 10 不提供批量删除授权或统一的媒体回收站，系统会逐项请求删除。确认后将永久删除所选媒体，此操作无法在本应用中恢复。',
+                    ? '下一步由系统确认。所选项目将移入设备回收站，移入后不一定立即释放空间。'
+                    : '系统可能逐项请求确认。所选媒体将从设备永久删除，无法在本应用内撤回。',
+                style: TextStyle(
+                  color: usesTrash ? _muted(ctx) : _systemRed,
+                  fontSize: 14,
+                  height: 1.55,
+                ),
+              ),
+              const SizedBox(height: 20),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: _systemRed,
+                  foregroundColor: Colors.white,
+                  minimumSize: const Size.fromHeight(52),
+                  shape: const StadiumBorder(),
+                ),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('继续删除'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text('返回复核', style: TextStyle(color: _ink(ctx))),
               ),
             ],
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('返回复核'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: _systemRed),
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('继续删除'),
-          ),
-        ],
       ),
     );
     if (accepted != true || !mounted) return false;
@@ -8577,62 +8620,112 @@ class _QueueScreenState extends State<QueueScreen> {
       final unknownSizes = removedIds
           .where((id) => (sizes[id] ?? 0) <= 0)
           .length;
-      await showAdaptiveDialog<void>(
-        context: context,
-        builder: (context) => AlertDialog.adaptive(
-          title: Text(removedIds.isEmpty ? '未删除任何项目' : '清理完成'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '本次清理 ${removedIds.length} 项',
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                '预计涉及空间 ${_formatResultBytes(removedBytes)}',
-                style: const TextStyle(
-                  color: _systemBlue,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              if (unknownSizes > 0)
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text('$unknownSizes 项未能取得文件大小'),
-                ),
-              const SizedBox(height: 14),
-              if (removedIds.isNotEmpty)
-                Text(
-                  usesTrash
-                      ? '媒体已移入系统最近删除/回收站，实际空间将在系统彻底清理后释放。'
-                      : '媒体已从设备删除，系统存储统计可能需要片刻刷新。',
-                  style: const TextStyle(color: _secondaryLabel),
-                ),
-              if ((counts['cancelled'] ?? 0) > 0 ||
-                  (counts['missing'] ?? 0) > 0 ||
-                  (counts['unknown'] ?? 0) > 0)
-                Padding(
-                  padding: const EdgeInsets.only(top: 10),
-                  child: Text(
-                    '未处理：取消 ${counts['cancelled'] ?? 0} · '
-                    '不可访问 ${counts['missing'] ?? 0} · '
-                    '待核对 ${counts['unknown'] ?? 0}',
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          fullscreenDialog: true,
+          builder: (ctx) => Scaffold(
+            appBar: const _UnifiedAppBar(title: '处理结果'),
+            body: SafeArea(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(20, 32, 20, 22),
+                children: [
+                  Card(
+                    margin: EdgeInsets.zero,
+                    color: _card(ctx),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(24),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(22),
+                      child: Column(
+                        children: [
+                          CircleAvatar(
+                            radius: 30,
+                            backgroundColor: _accent(ctx)
+                                .withValues(alpha: .10),
+                            child: Icon(
+                              removedIds.isEmpty
+                                  ? Icons.info_outline
+                                  : Icons.check_rounded,
+                              color: _accent(ctx),
+                              size: 32,
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          Text(
+                            removedIds.isEmpty ? '未删除任何项目' : '清理完成',
+                            style: TextStyle(
+                              color: _ink(ctx),
+                              fontWeight: FontWeight.w700,
+                              fontSize: 20,
+                            ),
+                          ),
+                          const SizedBox(height: 20),
+                          const Divider(height: 1),
+                          const SizedBox(height: 16),
+                          Text(
+                            '本次清理 ${removedIds.length} 项',
+                            style: TextStyle(
+                              color: _ink(ctx),
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          if (removedIds.isNotEmpty) ...[
+                            const SizedBox(height: 10),
+                            Text(
+                              '预计涉及空间 ${_formatResultBytes(removedBytes)}',
+                              style: TextStyle(
+                                color: _accent(ctx),
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            if (unknownSizes > 0)
+                              Text('$unknownSizes 项未能取得文件大小'),
+                          ],
+                          const SizedBox(height: 10),
+                          Text(
+                            '待删除剩余 ${rows.length + unavailable.length} 项',
+                            style: TextStyle(color: _muted(ctx)),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
-                ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('知道了'),
+                  const SizedBox(height: 18),
+                  if (removedIds.isNotEmpty)
+                    Text(
+                      usesTrash
+                          ? '媒体已移入系统最近删除或回收站。设备可用空间以系统统计为准。'
+                          : '媒体已从设备删除，系统存储统计可能需要片刻刷新。',
+                      style: TextStyle(color: _muted(ctx), height: 1.55),
+                    ),
+                  if (removedIds.length < ids.length)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: Text(
+                        '未处理 · 取消 ${counts['cancelled'] ?? 0} 项 · 不可访问 ${counts['missing'] ?? 0} 项 · 待核对 ${counts['unknown'] ?? 0} 项',
+                      ),
+                    ),
+                ],
+              ),
             ),
-          ],
+            bottomNavigationBar: SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 14),
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(52),
+                    shape: const StadiumBorder(),
+                  ),
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('知道了'),
+                ),
+              ),
+            ),
+          ),
         ),
       );
       return removedIds.isNotEmpty;

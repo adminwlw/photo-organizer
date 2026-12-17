@@ -1075,6 +1075,11 @@ void main() {
     await tester.tap(find.byKey(const Key('queue-mode')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('focus-photo')), findsOneWidget);
+    for (final key in ['queue-large-fullscreen', 'queue-large-toggle']) {
+      final control = tester.widget<IconButton>(find.byKey(Key(key)));
+      expect((control.icon as Icon).color, Colors.white);
+      expect(control.style!.backgroundColor!.resolve({}), isNot(Colors.white));
+    }
     expect(find.text('删除 1 项'), findsOneWidget);
     await tester.tap(find.byKey(const Key('queue-mode')));
     await tester.pumpAndSettle();
