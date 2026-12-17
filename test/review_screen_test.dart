@@ -869,6 +869,104 @@ const livePhoto = MediaRecord(
   live: true,
 );
 
+class DecisionStore extends ScopeAppStore {
+  DecisionStore(super.db);
+  final pending = <MediaRecord>[photo, nextPhoto];
+  final waiting = <String>[];
+  @override
+  Future<int> count(
+    Scope scope, {
+    bool pendingOnly = false,
+    bool unreviewedOnly = false,
+  }) async => pendingOnly ? pending.length : 2;
+  @override
+  Future<List<MediaRecord>> list(
+    Scope scope, {
+    bool pendingOnly = false,
+    bool unreviewedOnly = false,
+  }) async => pendingOnly ? pending.toList() : ScopeAppStore.items;
+  @override
+  Future<MediaRecord?> at(
+    Scope scope,
+    int index, {
+    bool pendingOnly = false,
+    bool unreviewedOnly = false,
+  }) async {
+    final records = pendingOnly ? pending : ScopeAppStore.items;
+    return index < 0 || index >= records.length ? null : records[index];
+  }
+
+  @override
+  Future<void> restorePending(Iterable<String> ids) async =>
+      pending.removeWhere((e) => ids.contains(e.id));
+  @override
+  Future<void> markBatch(List<MediaRecord> records) async {
+    waiting.addAll(records.map((r) => r.id));
+    pending.removeWhere((item) => waiting.contains(item.id));
+  }
+
+  @override
+  Future<List<Map<String, Object?>>> queue() async => [
+    for (final id in waiting) {'media_id': id, 'status': 'queued'},
+  ];
+  @override
+  Future<ActionSnapshot?> act(
+    Scope scope,
+    MediaRecord item,
+    ReviewAction action,
+  ) async {
+    if (action == ReviewAction.restore) {
+      pending.removeWhere((m) => m.id == item.id);
+    }
+    if (action == ReviewAction.pending) {
+      pending.add(item);
+      return ActionSnapshot(
+        item.id,
+        scope.key,
+        null,
+        null,
+        const [],
+        null,
+        pendingAt: 1,
+      );
+    }
+    return super.act(scope, item, action);
+  }
+}
+
+class VideoGalleryStore extends ScopeAppStore {
+  VideoGalleryStore(super.db);
+  final videos = List.generate(
+    45,
+    (i) => MediaRecord(
+      id: 'v$i',
+      takenAt: 10000 - i,
+      month: '2026-11',
+      type: 2,
+      duration: 10 + i,
+      screenshot: false,
+      selfie: false,
+      live: false,
+      width: 1920,
+      height: 1080,
+    ),
+  );
+  @override
+  Future<List<MediaRecord>> list(
+    Scope scope, {
+    bool pendingOnly = false,
+    bool unreviewedOnly = false,
+  }) async => videos;
+}
+
+class VideoGalleryMedia extends FakeMediaRepository {
+  @override
+  Future<Map<String, int>> mediaSizes(Iterable<String> ids) async => {
+    for (final id in ids)
+      id: (450 - 10 * int.parse(id.substring(1))) * 1024 * 1024,
+  };
+}
+
 void main() {
   late Database database;
 
@@ -1210,8 +1308,8 @@ void main() {
       await tapStep(tester, find.text('确认演示'));
       expect(find.textContaining('还剩 7 项'), findsOneWidget);
       await tapStep(tester, find.text('重置示例'));
-      await tapStep(tester, find.text('改为保留'));
-      expect(find.textContaining('已改为保留'), findsOneWidget);
+      await tapStep(tester, find.text('移出待删'));
+      expect(find.textContaining('已移出待删'), findsOneWidget);
       await tapStep(tester, next);
       expect(completed, 0);
       expect(find.text('继续授权'), findsOneWidget);
@@ -3527,6 +3625,177 @@ void main() {
     expect(find.byKey(const ValueKey('video')), findsOneWidget);
   });
 
+  testWidgets(
+    'pending grid offers only keep and mark for deletion and clears selected marks',
+    (tester) async {
+      final store = DecisionStore(database);
+      final media = DeletingMediaRepository();
+      final app = CleanerState(store, media)
+        ..downAction = DownSwipeAction.pending;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ScopeScreen(app, Scope.all, initialPendingOnly: true),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('保留'), findsOneWidget);
+      expect(find.text('加入待删除'), findsOneWidget);
+      expect(find.byKey(const Key('queue-delete-selected')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('scope-select-photo')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保留'));
+      await tester.pumpAndSettle();
+      expect(store.pending.map((item) => item.id), ['next-photo']);
+      expect(store.waiting, isEmpty);
+      await tester.tap(find.byKey(const Key('pending-select-all')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('batch-queue-button')));
+      await tester.pumpAndSettle();
+      expect(store.waiting, ['next-photo']);
+      expect(store.pending, isEmpty);
+      expect(media.deletedIds, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'ordinary preview pending controls mirror the setting and return to the same photo',
+    (tester) async {
+      final store = DecisionStore(database)..pending.clear();
+      final app = CleanerState(store, FakeMediaRepository());
+      final mark = find.byKey(const Key('review-mark-pending'));
+      final inbox = find.byKey(const Key('review-pending-inbox'));
+      Future<void> paint() async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData.dark(),
+            home: ReviewScreen(
+              app,
+              Scope.all,
+              source: const [photo, nextPhoto],
+              includeReviewedSource: true,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      tester.view.devicePixelRatio = 2;
+      tester.view.physicalSize = const Size(640, 1360);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await paint();
+      expect(mark, findsNothing);
+      expect(inbox, findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('sky-mark-delete')),
+          matching: find.byIcon(Icons.delete_outline_rounded),
+        ),
+        findsOneWidget,
+      );
+      app.downAction = DownSwipeAction.pending;
+      await paint();
+      expect(mark, findsOneWidget);
+      await tester.tap(mark);
+      await tester.pumpAndSettle();
+      expect(store.pending.single.id, 'photo');
+      expect(find.byKey(const Key('pending-count-badge')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('review-media-next-photo')),
+        findsOneWidget,
+      );
+      await tester.tap(inbox);
+      await tester.pumpAndSettle();
+      expect(find.text('保留'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('scope-media-photo')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('review-mark-pending')), findsNothing);
+      await tester.tap(find.text('加入待删除'));
+      await tester.pumpAndSettle();
+      expect(store.pending, isEmpty);
+      expect(store.waiting, ['photo']);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('review-media-next-photo')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('pending-count-badge')), findsNothing);
+      expect(find.byKey(const Key('queue-count-badge')), findsOneWidget);
+      expect(
+        tester
+            .widget<IconButton>(find.byKey(const Key('undo-control')))
+            .onPressed,
+        isNull,
+      );
+    },
+  );
+
+  testWidgets(
+    'video thumbnails support long press, range selection, details, sorting and stable cancellation',
+    (tester) async {
+      final store = VideoGalleryStore(database)..favorites.add('v2');
+      final app = CleanerState(store, VideoGalleryMedia());
+      tester.view.devicePixelRatio = 2;
+      tester.view.physicalSize = const Size(720, 1600);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(MaterialApp(home: HomeScreen(app)));
+      await tester.pumpAndSettle();
+      await tapStep(
+        tester,
+        find.byKey(const ValueKey('category-category:video')),
+      );
+      final grid = find.byKey(const PageStorageKey('video-grid'));
+      final first = find.byKey(const ValueKey('video-cell-v0'));
+      expect(grid, findsOneWidget);
+      expect(
+        (tester.widget<GridView>(grid).gridDelegate
+                as SliverGridDelegateWithFixedCrossAxisCount)
+            .crossAxisCount,
+        3,
+      );
+      expect(find.text('450 MB'), findsOneWidget);
+      await tester.longPress(first);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('加入待删除 1 项'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('video-clear-selection')));
+      await tester.pumpAndSettle();
+      final drag = await tester.startGesture(
+        tester.getCenter(find.byKey(const ValueKey('video-select-v0'))),
+      );
+      await tester.pump();
+      await drag.moveTo(
+        tester.getCenter(find.byKey(const ValueKey('video-cell-v4'))),
+      );
+      await tester.pump();
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('加入待删除 4 项'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('video-layout')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const PageStorageKey('video-details')), findsOneWidget);
+      expect(find.textContaining('加入待删除 4 项'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('video-layout')));
+      await tester.pumpAndSettle();
+      final controller = tester.widget<GridView>(grid).controller!;
+      controller.jumpTo(controller.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      final before = controller.offset;
+      await tester.tap(find.byKey(const Key('video-clear-selection')));
+      await tester.pumpAndSettle();
+      expect(controller.offset, closeTo(before, .01));
+      await tester.tap(find.text('按大小 ↓'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('按时长排序'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('video-cell-v44')), findsOneWidget);
+      await tester.tap(find.text('≥500 MB'));
+      await tester.pumpAndSettle();
+      expect(find.text('没有符合条件的项目'), findsOneWidget);
+    },
+  );
+
   testWidgets('pending review can restore and down only returns to its list', (
     tester,
   ) async {
@@ -3561,7 +3830,7 @@ void main() {
     expect(
       find.descendant(
         of: find.byKey(const Key('pending-restore-control')),
-        matching: find.byIcon(Icons.undo_rounded),
+        matching: find.byIcon(Icons.check_circle_outline_rounded),
       ),
       findsOneWidget,
     );
@@ -3815,11 +4084,11 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.byIcon(Icons.undo_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.restore_rounded), findsOneWidget);
     final queueAppBar = tester.widget<AppBar>(find.byType(AppBar));
     expect(queueAppBar.primary, isTrue);
     expect(queueAppBar.titleTextStyle?.color, const Color(0xE61C1C1E));
-    expect(find.text('保留 0 项'), findsOneWidget);
+    expect(find.text('移出待删 0 项'), findsOneWidget);
     expect(find.text('删除 0 项'), findsOneWidget);
 
     final firstItem = find.byKey(const ValueKey('queue-item-photo'));
@@ -3841,7 +4110,7 @@ void main() {
     );
     expect(
       tester.getSize(deleteButton).width / tester.getSize(restoreButton).width,
-      moreOrLessEquals(1.5, epsilon: 0.03),
+      moreOrLessEquals(1.0, epsilon: 0.03),
     );
 
     final gesture = await tester.startGesture(tester.getCenter(firstSelector));
@@ -3860,14 +4129,14 @@ void main() {
       tester.widget<GridView>(find.byType(GridView)).physics,
       isNot(isA<NeverScrollableScrollPhysics>()),
     );
-    expect(find.text('保留 2 项'), findsOneWidget);
+    expect(find.text('移出待删 2 项'), findsOneWidget);
     expect(find.text('删除 2 项'), findsOneWidget);
 
     await tester.tap(firstSelector);
     await tester.pump();
-    expect(find.text('保留 1 项'), findsOneWidget);
+    expect(find.text('移出待删 1 项'), findsOneWidget);
 
-    await tester.tap(find.text('保留 1 项'));
+    await tester.tap(find.text('移出待删 1 项'));
     await tester.pumpAndSettle();
     expect(store.ids, ['photo']);
     expect(find.byType(SnackBar), findsNothing);
@@ -3946,7 +4215,7 @@ void main() {
       expect(backSize.width, backSize.height);
       expect(backSize.width, greaterThanOrEqualTo(44));
       expect(find.text('左右滑动浏览 · 下滑返回'), findsOneWidget);
-      expect(find.text('保留此项'), findsOneWidget);
+      expect(find.text('移出待删'), findsOneWidget);
       expect(find.text('删除此项'), findsOneWidget);
       final mediaPadding =
           tester
@@ -4102,7 +4371,7 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('queue-item-photo')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('保留此项'));
+    await tester.tap(find.text('移出待删'));
     await tester.pumpAndSettle();
 
     expect(store.ids, isEmpty);

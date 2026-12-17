@@ -85,14 +85,15 @@ void main() {
       await store.act(Scope.all, newest, ReviewAction.pending);
       expect(await store.count(Scope.all, pendingOnly: true), 1);
       expect(await store.positionOf(Scope.all, 'new', pendingOnly: true), 0);
-      await store.act(Scope.all, older, ReviewAction.keep);
-      expect(await store.status(Scope.all, 'old'), 'kept');
+      await store.act(Scope.all, older, ReviewAction.pending);
+      await store.act(Scope.all, older, ReviewAction.restore);
+      expect(await store.status(Scope.all, 'old'), isNull);
       await store.setFavorite('old', true);
       expect(await store.isFavorite('old'), isTrue);
       final progress = await store.reviewProgress(Scope.all);
       expect(progress, isNotNull);
       expect(progress!.position, 0);
-      expect(progress.total, 0);
+      expect(progress.total, 1);
       await store.clearRecords();
       expect(await store.count(Scope.all), 2);
       expect(await store.count(Scope.all, pendingOnly: true), 0);
@@ -144,7 +145,7 @@ void main() {
       await store.undo(change!);
       expect(await ids(Scope.all), ['c', 'b', 'a']);
       expect(await ids(month), ['a']);
-      await store.act(Scope.all, b, ReviewAction.keep);
+      await store.restorePending([b.id]);
       await store.act(Scope.all, a, ReviewAction.restore);
       expect(await ids(Scope.all), ['c']);
       expect(await ids(month), isEmpty);
@@ -152,6 +153,48 @@ void main() {
       expect(await store.queue(), isEmpty);
     },
   );
+
+  test('pending keep removes every scope mark without a fourth state or moving the resume anchor', () async {
+    final store = await AppStore.open(path: inMemoryDatabasePath);
+    addTearDown(store.close);
+    MediaRecord photo(String id, int time) => MediaRecord(
+      id: id,
+      takenAt: time,
+      month: '2026-12',
+      type: 1,
+      duration: 0,
+      screenshot: true,
+      selfie: false,
+      live: false,
+    );
+    final a = photo('a', 300), b = photo('b', 200), c = photo('c', 100);
+    await store.upsertMediaPage([a, b, c], 1);
+    await store.finishScan(1);
+    await store.act(Scope.screenshots, a, ReviewAction.pending);
+    final stale = await store.act(Scope.all, a, ReviewAction.pending);
+    await store.act(Scope.month(a.month), b, ReviewAction.pending);
+    await store.setFavorite(a.id, true);
+    await store.saveAnchor(Scope.all, c);
+    expect(await store.count(Scope.all, unreviewedOnly: true), 1);
+    expect(await store.status(Scope.all, b.id), 'pending');
+    await store.restorePending([a.id, a.id, b.id]);
+    expect(await store.status(Scope.screenshots, a.id), isNull);
+    expect(await store.count(Scope.all, unreviewedOnly: true), 3);
+    expect(await store.count(Scope.all, pendingOnly: true), 0);
+    expect(await store.anchor(Scope.all), c.id);
+    expect(await store.isFavorite(a.id), isTrue);
+    expect(await store.db.query('media_review'), isEmpty);
+    await store.act(Scope.all, a, ReviewAction.pending);
+    await expectLater(store.undo(stale!), throwsA(isA<ExpiredReviewAction>()));
+    await store.markBatch([a]);
+    await expectLater(store.undo(stale), throwsA(isA<ExpiredReviewAction>()));
+    expect(await store.status(Scope.all, a.id), 'delete');
+    expect(await store.count(Scope.all, pendingOnly: true), 0);
+    await store.removeFromQueue(a.id);
+    expect(await store.count(Scope.all, unreviewedOnly: true), 3);
+    expect(await store.queue(), isEmpty);
+    expect(await store.isFavorite(a.id), isTrue);
+  });
 
   test('cached similar count never hashes uncached photos', () async {
     final store = await AppStore.open(path: inMemoryDatabasePath);

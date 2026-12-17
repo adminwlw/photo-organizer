@@ -101,7 +101,7 @@ class Scope {
   }
 }
 
-enum ReviewAction { delete, pending, keep, skip, restore }
+enum ReviewAction { delete, pending, skip, restore }
 
 class ReviewProgress {
   const ReviewProgress({
@@ -144,8 +144,10 @@ class ActionSnapshot {
     this.pending,
     this.anchor, {
     this.queuedAt,
+    this.pendingAt,
   });
   final int? queuedAt;
+  final int? pendingAt;
   final String mediaId;
   final String scopeKey;
   final Map<String, Object?>? queue;
@@ -450,6 +452,18 @@ class AppStore {
     );
   }
 
+  // "保留" returns an item to normal browsing across all scopes. It never
+  // changes the system library, favorites, or the user's current position.
+  Future<void> restorePending(Iterable<String> ids) async {
+    final targets = ids.toSet();
+    if (targets.isEmpty) return;
+    final batch = db.batch();
+    for (final id in targets) {
+      batch.delete('scope_decision', where: 'media_id = ?', whereArgs: [id]);
+    }
+    await batch.commit(noResult: true);
+  }
+
   // Batch selection is not a new browsing position. Keep the existing anchor.
   Future<void> markBatch(List<MediaRecord> items) async {
     if (items.isEmpty) return;
@@ -513,25 +527,14 @@ class AppStore {
     required bool pendingOnly,
     required bool unreviewedOnly,
   }) {
-    if (pendingOnly) {
-      // The global queue combines marks from albums, months and categories.
-      // Filtering media_cache by ID also deduplicates photos marked in multiple scopes.
-      final global = scope.key == Scope.all.key;
-      return (
-        '''AND m.id IN (SELECT media_id FROM scope_decision
-          ${global ? '' : 'WHERE scope_key = ?'})
-        AND NOT EXISTS (SELECT 1 FROM delete_queue q WHERE q.media_id = m.id)
-        AND NOT EXISTS (SELECT 1 FROM media_review r WHERE r.media_id = m.id)''',
-        global ? const [] : [scope.key],
-      );
-    }
-    if (unreviewedOnly) {
+    // The global inbox is the unique union of all local marks.
+    final global = scope.key == Scope.all.key;
+    if (pendingOnly || unreviewedOnly) {
       return (
         '''AND NOT EXISTS (SELECT 1 FROM delete_queue q WHERE q.media_id = m.id)
-        AND NOT EXISTS (SELECT 1 FROM media_review r WHERE r.media_id = m.id)
-        AND NOT EXISTS (SELECT 1 FROM scope_decision d
-          WHERE d.scope_key = ? AND d.media_id = m.id)''',
-        [scope.key],
+        AND m.id ${pendingOnly ? 'IN' : 'NOT IN'} (SELECT media_id FROM scope_decision
+          ${global ? '' : 'WHERE scope_key = ?'})''',
+        global ? const [] : [scope.key],
       );
     }
     return (
@@ -626,11 +629,11 @@ class AppStore {
   }
 
   Future<Set<String>> reviewedIds(Scope scope) async {
+    final global = scope.key == Scope.all.key;
     final rows = await db.rawQuery(
       '''SELECT media_id FROM delete_queue
-      UNION SELECT media_id FROM media_review
-      UNION SELECT media_id FROM scope_decision WHERE scope_key = ?''',
-      [scope.key],
+        UNION SELECT media_id FROM scope_decision ${global ? '' : 'WHERE scope_key = ?'}''',
+      global ? const [] : [scope.key],
     );
     return rows.map((row) => row['media_id'] as String).toSet();
   }
@@ -661,17 +664,11 @@ class AppStore {
     )).isNotEmpty) {
       return 'delete';
     }
-    if ((await db.query(
-      'media_review',
-      where: 'media_id = ?',
-      whereArgs: [id],
-    )).isNotEmpty) {
-      return 'kept';
-    }
+    final global = scope.key == Scope.all.key;
     if ((await db.query(
       'scope_decision',
-      where: 'scope_key = ? AND media_id = ?',
-      whereArgs: [scope.key, id],
+      where: global ? 'media_id = ?' : 'scope_key = ? AND media_id = ?',
+      whereArgs: global ? [id] : [scope.key, id],
     )).isNotEmpty) {
       return 'pending';
     }
@@ -721,6 +718,7 @@ class AppStore {
         pending,
         anchor.isEmpty ? null : anchor.first,
         queuedAt: action == ReviewAction.delete ? now : null,
+        pendingAt: action == ReviewAction.pending ? now : null,
       );
       if (action == ReviewAction.delete) {
         await txn.delete(
@@ -745,36 +743,15 @@ class AppStore {
           where: 'media_id = ?',
           whereArgs: [media.id],
         );
+        return snapshot;
       } else {
-        await txn.delete(
-          'delete_queue',
-          where: 'media_id = ?',
-          whereArgs: [media.id],
-        );
-        await txn.delete(
-          'media_review',
-          where: 'media_id = ?',
-          whereArgs: [media.id],
-        );
-        if (action == ReviewAction.keep) {
-          await txn.delete(
-            'scope_decision',
-            where: 'media_id = ?',
-            whereArgs: [media.id],
-          );
-          await txn.insert('media_review', {
-            'media_id': media.id,
-            'decision': 'kept',
-            'updated_at': now,
-          });
-        } else {
-          await txn.insert('scope_decision', {
-            'scope_key': scope.key,
-            'media_id': media.id,
-            'decision': 'undecided',
-            'updated_at': now,
-          }, conflictAlgorithm: ConflictAlgorithm.replace);
-        }
+        if (queue.isNotEmpty) throw const ExpiredReviewAction();
+        await txn.insert('scope_decision', {
+          'scope_key': scope.key,
+          'media_id': media.id,
+          'decision': 'undecided',
+          'updated_at': now,
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
       }
       await txn.insert('scope_progress', {
         'scope_key': scope.key,
@@ -792,7 +769,16 @@ class AppStore {
   }
 
   Future<void> undo(ActionSnapshot snapshot) => db.transaction((txn) async {
-    // Only the pending mark made by this exact action can be undone.
+    // An older action must never resurrect a photo after a queue decision.
+    if (snapshot.pendingAt != null) {
+      final mark = await txn.query(
+        'scope_decision',
+        columns: ['media_id'],
+        where: 'media_id = ? AND scope_key = ? AND updated_at = ?',
+        whereArgs: [snapshot.mediaId, snapshot.scopeKey, snapshot.pendingAt],
+      );
+      if (mark.isEmpty) throw const ExpiredReviewAction();
+    }
     if (snapshot.queuedAt != null) {
       final match = await txn.query(
         'delete_queue',

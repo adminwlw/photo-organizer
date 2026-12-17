@@ -570,11 +570,11 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     final down = _page == _Lesson.down;
     final (first, second, body) = switch (_page) {
       _Lesson.browse => ('左右滑', '，翻看照片', '左滑看下一张，右滑看上一张。\n双击放大，仔细看看细节。'),
-      _Lesson.mark => ('上滑', '，加入待删除', '上滑只做标记，原图还在相册里。\n想留下来，复核时点「改为保留」。'),
+      _Lesson.mark => ('上滑', '，加入待删除', '上滑只做标记，原图还在相册里。\n想留下来，复核时点「移出待删」。'),
       _Lesson.down when _pending => (
         '下滑',
         '，先放待定',
-        '拿不准的照片，留到稍后决定。\n在首页点「待定」，就能找到它们。',
+        '在「待定」中点「保留」会取消标记。\n点「加入待删除」后，仍需复核。',
       ),
       _Lesson.down when !_canUndo => (
         '点撤回',
@@ -832,7 +832,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                       Icon(
                         waiting
                             ? Icons.schedule_outlined
-                            : Icons.inbox_outlined,
+                            : Icons.delete_outline_rounded,
                         color: waiting
                             ? const Color(0xff9967ea)
                             : const Color(0xffdf7425),
@@ -1041,7 +1041,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     setState(() {
       _items.removeWhere(_checked.contains);
       _checked.clear();
-      _result = keep ? '$n 项已改为保留，原图还在' : '已模拟删除 $n 项，还剩 ${_items.length} 项';
+      _result = keep ? '$n 项已移出待删，原图还在' : '已模拟删除 $n 项，还剩 ${_items.length} 项';
     });
   }
 
@@ -1187,8 +1187,8 @@ class _OnboardingScreenState extends State<OnboardingScreen>
             children: [
               Expanded(
                 child: _sampleButton(
-                  '改为保留',
-                  Icons.undo_rounded,
+                  '移出待删',
+                  Icons.restore_rounded,
                   _checked.isEmpty ? null : () => _removeExamples(true),
                 ),
               ),
@@ -1449,10 +1449,10 @@ class _OnboardingScreenState extends State<OnboardingScreen>
           () => _go(_Lesson.resume),
         ),
         _row(
-          Icons.inbox_outlined,
+          Icons.delete_outline_rounded,
           const Color(0xffde731a),
           '待删除怎么复核',
-          '试试批量保留和删除',
+          '试试移出待删和确认删除',
           () => _go(_Lesson.review),
         ),
       ]),
@@ -1464,7 +1464,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
           '当前设置 · ${widget.downAction == DownSwipeAction.none ? "不执行操作" : widget.downAction.label}',
           () => _help(
             '自定义下滑动作',
-            '打开「我的」里的「整理设置」，找到「下滑动作」。可选撤回上一步、标为待定、返回相册或不执行操作。开启待定后，首页左侧可查看各分类的待定照片。关闭入口会保留已有标记。',
+            '打开「我的」里的「整理设置」，找到「下滑动作」。可选撤回上一步、标为待定、返回相册或不执行操作。开启待定后，首页左侧可查看各分类的待定照片。点「保留」会取消标记，点「加入待删除」会移入复核队列。关闭入口会保留已有标记。',
             practice: true,
           ),
         ),

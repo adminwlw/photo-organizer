@@ -818,16 +818,85 @@ class _SelectionMarker extends StatelessWidget {
   );
 }
 
+class _PendingActions extends StatelessWidget {
+  const _PendingActions({
+    required this.onKeep,
+    required this.onQueue,
+    this.batch = false,
+  });
+  final VoidCallback? onKeep, onQueue;
+  final bool batch;
+  @override
+  Widget build(BuildContext context) {
+    Widget button(bool keep) {
+      final dark = _night(context);
+      return Expanded(
+        child: FilledButton(
+          key: Key(
+            keep
+                ? (batch ? 'pending-keep-selected' : 'pending-restore-control')
+                : (batch ? 'batch-queue-button' : 'sky-mark-delete'),
+          ),
+          onPressed: keep ? onKeep : onQueue,
+          style: FilledButton.styleFrom(
+            shape: const StadiumBorder(),
+            minimumSize: const Size.fromHeight(50),
+            foregroundColor: keep
+                ? (dark ? const Color(0xff82ebca) : const Color(0xff00634f))
+                : Colors.white,
+            backgroundColor: keep
+                ? (dark ? const Color(0xff153e38) : const Color(0xffddf6ed))
+                : _skyBlue,
+            disabledForegroundColor: _muted(context),
+            disabledBackgroundColor: dark
+                ? const Color(0xff263346)
+                : const Color(0xffe6edf7),
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+          ),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  keep
+                      ? Icons.check_circle_outline_rounded
+                      : Icons.delete_outline_rounded,
+                  size: 21,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  keep ? '保留' : '加入待删除',
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Row(
+      children: [button(true), const SizedBox(width: 10), button(false)],
+    );
+  }
+}
+
 class _BatchQueueBar extends StatelessWidget {
   const _BatchQueueBar({
     required this.selectedCount,
     required this.busy,
     required this.onQueue,
+    this.onKeep,
   });
 
   final int selectedCount;
   final bool busy;
   final VoidCallback onQueue;
+  final VoidCallback? onKeep;
 
   @override
   Widget build(BuildContext context) => SafeArea(
@@ -849,23 +918,29 @@ class _BatchQueueBar extends StatelessWidget {
                 top: BorderSide(color: _separator, width: 0.5),
               ),
             ),
-            child: SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                key: const Key('batch-queue-button'),
-                onPressed: busy || selectedCount == 0 ? null : onQueue,
-                style: FilledButton.styleFrom(
-                  backgroundColor: _skyBlue,
-                  foregroundColor: Colors.white,
-                  disabledForegroundColor: _muted(context),
-                  disabledBackgroundColor: _night(context)
-                      ? const Color(0xff263346)
-                      : const Color(0xffe6edf7),
-                ),
-                icon: const Icon(Icons.delete_sweep_outlined),
-                label: Text(busy ? '正在加入…' : '加入待删除 $selectedCount 项'),
-              ),
-            ),
+            child: onKeep != null
+                ? _PendingActions(
+                    batch: true,
+                    onKeep: busy || selectedCount == 0 ? null : onKeep,
+                    onQueue: busy || selectedCount == 0 ? null : onQueue,
+                  )
+                : SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      key: const Key('batch-queue-button'),
+                      onPressed: busy || selectedCount == 0 ? null : onQueue,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: _skyBlue,
+                        foregroundColor: Colors.white,
+                        disabledForegroundColor: _muted(context),
+                        disabledBackgroundColor: _night(context)
+                            ? const Color(0xff263346)
+                            : const Color(0xffe6edf7),
+                      ),
+                      icon: const Icon(Icons.delete_outline_rounded),
+                      label: Text(busy ? '正在加入…' : '加入待删除 $selectedCount 项'),
+                    ),
+                  ),
           ),
         ),
       ),
@@ -1698,7 +1773,9 @@ class _HomeScreenState extends State<HomeScreen> {
       icon: icon,
       label: title ?? scope.label,
       count: count.data,
-      onTap: () => _open(ScopeScreen(app, scope)),
+      onTap: () => scope == Scope.videos
+          ? _openCategory(scope)
+          : _open(ScopeScreen(app, scope)),
     ),
   );
 
@@ -2771,9 +2848,15 @@ class _DragSelectableGrid extends StatefulWidget {
     required this.isSelected,
     required this.onSelectionChanged,
     this.days = const [],
+    this.labelHeight = 0,
+    this.longPress = false,
+    this.canSelect,
   });
 
   final List<_PhotoDay> days;
+  final double labelHeight;
+  final bool longPress;
+  final bool Function(int index)? canSelect;
   final Key gridKey;
   final ScrollController controller;
   final EdgeInsets padding;
@@ -2823,6 +2906,7 @@ class _DragSelectableGridState extends State<_DragSelectableGrid> {
         (usableWidth - spacing * (widget.crossAxisCount - 1)) /
         widget.crossAxisCount;
     final stride = extent + spacing;
+    final rowStride = stride + widget.labelHeight;
     final x = local.dx - widget.padding.left;
     if (x < 0 || x >= usableWidth) return null;
     final column = (x / stride).floor();
@@ -2845,14 +2929,14 @@ class _DragSelectableGridState extends State<_DragSelectableGrid> {
       }
       return null;
     }
-    final row = (y / stride).floor();
-    if (y - row * stride > extent) return null;
+    final row = (y / rowStride).floor();
+    if (y - row * rowStride > extent + widget.labelHeight) return null;
     final index = row * widget.crossAxisCount + column;
     return index < widget.itemCount ? index : null;
   }
 
   void _pointerDown(int index, PointerDownEvent event) {
-    if (!widget.enabled || widget.busy) return;
+    if (!widget.enabled || widget.busy || pointer != null) return;
     setState(() {
       pointer = event.pointer;
       startIndex = index;
@@ -2874,6 +2958,7 @@ class _DragSelectableGridState extends State<_DragSelectableGrid> {
     final first = start < target ? start : target;
     final last = start > target ? start : target;
     for (var index = first; index <= last; index++) {
+      if (widget.canSelect?.call(index) == false) continue;
       dragValue ? next.add(index) : next.remove(index);
     }
     widget.onSelectionChanged(next);
@@ -2933,6 +3018,7 @@ class _DragSelectableGridState extends State<_DragSelectableGrid> {
   }
 
   void _toggleSelection(int index) {
+    if (widget.busy || widget.canSelect?.call(index) == false) return;
     final next = {
       for (var item = 0; item < widget.itemCount; item++)
         if (widget.isSelected(item)) item,
@@ -3013,29 +3099,81 @@ class _DragSelectableGridState extends State<_DragSelectableGrid> {
               ),
             ],
           )
-        : GridView.builder(
-            key: widget.gridKey,
-            controller: widget.controller,
-            physics: pointer == null
-                ? null
-                : const NeverScrollableScrollPhysics(),
-            padding: widget.padding,
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: widget.crossAxisCount,
-              crossAxisSpacing: 4,
-              mainAxisSpacing: 4,
+        : LayoutBuilder(
+            builder: (context, box) => GridView.builder(
+              key: widget.gridKey,
+              controller: widget.controller,
+              physics: pointer == null
+                  ? null
+                  : const NeverScrollableScrollPhysics(),
+              padding: widget.padding,
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: widget.crossAxisCount,
+                crossAxisSpacing: 4,
+                childAspectRatio: widget.labelHeight == 0
+                    ? 1
+                    : _tileAspect(box.maxWidth),
+                mainAxisSpacing: 4,
+              ),
+              itemCount: widget.itemCount,
+              itemBuilder: _cell,
             ),
-            itemCount: widget.itemCount,
-            itemBuilder: _cell,
           ),
   );
+  double _tileAspect(double availableWidth) {
+    final width = availableWidth - widget.padding.horizontal;
+    final tile =
+        (width - 4 * (widget.crossAxisCount - 1)) / widget.crossAxisCount;
+    return tile / (tile + widget.labelHeight);
+  }
+
+  void _longStart(int index, LongPressStartDetails details) {
+    if (widget.busy ||
+        pointer != null ||
+        widget.canSelect?.call(index) == false) {
+      return;
+    }
+    setState(() {
+      pointer = -1;
+      startIndex = index;
+      dragActive = true;
+      dragPosition = details.globalPosition;
+      selectionBase = {
+        for (var i = 0; i < widget.itemCount; i++)
+          if (widget.isSelected(i)) i,
+      };
+      dragValue = !selectionBase.contains(index);
+    });
+    _applySelection(details.globalPosition);
+    _startAutoScroll();
+  }
+
   Widget _cell(BuildContext context, int index) {
     final item = widget.itemBuilder(context, index);
-    if (!widget.enabled) return item;
+    if (!widget.enabled || widget.canSelect?.call(index) == false) return item;
     return Stack(
       fit: StackFit.expand,
       children: [
-        item,
+        if (widget.longPress)
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onLongPressStart: (d) => _longStart(index, d),
+            onLongPressMoveUpdate: (d) {
+              if (pointer == -1) {
+                dragPosition = d.globalPosition;
+                _applySelection(d.globalPosition);
+              }
+            },
+            onLongPressEnd: (_) {
+              if (pointer == -1) setState(_resetDrag);
+            },
+            onLongPressCancel: () {
+              if (pointer == -1) setState(_resetDrag);
+            },
+            child: item,
+          )
+        else
+          item,
         Positioned(
           right: 0,
           top: 0,
@@ -3047,7 +3185,7 @@ class _DragSelectableGridState extends State<_DragSelectableGrid> {
             onPointerCancel: _pointerEnd,
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: () => _toggleSelection(index),
+              onTap: widget.busy ? null : () => _toggleSelection(index),
               child: const SizedBox.square(dimension: 44),
             ),
           ),
@@ -4022,7 +4160,7 @@ class _SimilarPhotoGroupCardState extends State<_SimilarPhotoGroupCard>
                   onPressed: selected.isEmpty || queueing
                       ? null
                       : _queueSelected,
-                  icon: const Icon(Icons.delete_sweep_outlined),
+                  icon: const Icon(Icons.delete_outline_rounded),
                   label: Text(queueing ? '正在加入…' : '加入待删除'),
                 ),
               ),
@@ -4066,11 +4204,13 @@ class ScopeScreen extends StatefulWidget {
     super.key,
     this.startReview = false,
     this.initialPendingOnly = false,
+    this.queueOnly = false,
   });
   final CleanerState app;
   final Scope scope;
   final bool startReview;
   final bool initialPendingOnly;
+  final bool queueOnly;
 
   @override
   State<ScopeScreen> createState() => _ScopeScreenState();
@@ -4115,13 +4255,16 @@ class _ScopeScreenState extends State<ScopeScreen> {
     if (widget.app.downAction != DownSwipeAction.pending && pendingOnly) {
       pendingOnly = false;
     }
-    final total = await widget.app.store.count(
-      widget.scope,
-      pendingOnly: pendingOnly,
-    );
-    final pending = widget.app.downAction == DownSwipeAction.pending
-        ? await widget.app.store.count(widget.scope, pendingOnly: true)
-        : 0;
+    final pendingRows = pendingOnly
+        ? await widget.app.store.list(widget.scope, pendingOnly: true)
+        : null;
+    final total =
+        pendingRows?.length ?? await widget.app.store.count(widget.scope);
+    final pending =
+        pendingRows?.length ??
+        (widget.app.downAction == DownSwipeAction.pending
+            ? await widget.app.store.count(widget.scope, pendingOnly: true)
+            : 0);
     final monthly = widget.scope.key.startsWith('month:') && !pendingOnly;
     final monthRecords = monthly
         ? await widget.app.store.list(widget.scope)
@@ -4138,6 +4281,11 @@ class _ScopeScreenState extends State<ScopeScreen> {
           );
     if (!mounted || request != _loadVersion) return;
     setState(() {
+      if (pendingRows != null) {
+        selectionItems = pendingRows;
+        final ids = pendingRows.map((item) => item.id).toSet();
+        selected.removeWhere((id, _) => !ids.contains(id));
+      }
       monthItems = monthRecords;
       days = monthRecords == null ? const [] : _PhotoDay.group(monthRecords);
       count = monthRecords?.length ?? total;
@@ -4156,7 +4304,7 @@ class _ScopeScreenState extends State<ScopeScreen> {
         }
         final columns = _photoGridColumnCount(MediaQuery.sizeOf(context).width);
         const horizontalPadding = 8.0;
-        final topPadding = _appHeaderInset(context) + 6;
+        final topPadding = _appHeaderInset(context) + (_showFilter ? 50 : 6);
         const spacing = 4.0;
         final itemExtent =
             (MediaQuery.sizeOf(context).width -
@@ -4240,6 +4388,53 @@ class _ScopeScreenState extends State<ScopeScreen> {
     });
   }
 
+  void _decisionNotice(String message) {
+    ScaffoldMessenger.of(context)
+      ..removeCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          duration: const Duration(seconds: 2),
+          behavior: SnackBarBehavior.floating,
+          margin: EdgeInsets.fromLTRB(
+            14,
+            0,
+            14,
+            pendingOnly && count > 0 ? 80 : 14,
+          ),
+        ),
+      );
+  }
+
+  Future<void> _keepPending() async {
+    if (!pendingOnly || queueing || selected.isEmpty) return;
+    final ids = selected.keys.toList();
+    setState(() => queueing = true);
+    try {
+      await widget.app.store.restorePending(ids);
+      if (!mounted) return;
+      setState(_leaveSelection);
+      await _refresh();
+      if (mounted) {
+        _decisionNotice('已保留 ${ids.length} 项，原件仍在相册中');
+      }
+    } finally {
+      if (mounted) setState(() => queueing = false);
+    }
+  }
+
+  void _toggleAllPending() {
+    final list = selectionItems;
+    if (!pendingOnly || queueing || list == null) return;
+    setState(() {
+      if (selected.length == list.length) {
+        selected.clear();
+      } else {
+        selected.addEntries(list.map((item) => MapEntry(item.id, item)));
+      }
+    });
+  }
+
   void _toggleSelected(MediaRecord item) => setState(() {
     selected.containsKey(item.id)
         ? selected.remove(item.id)
@@ -4256,6 +4451,7 @@ class _ScopeScreenState extends State<ScopeScreen> {
     final items = selectionItems;
     if (items == null) return;
     setState(() {
+      if (queueing) return;
       selected
         ..clear()
         ..addEntries(
@@ -4274,9 +4470,7 @@ class _ScopeScreenState extends State<ScopeScreen> {
       setState(_leaveSelection);
       await _refresh();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(_batchMessage(items.length, requested))),
-      );
+      _decisionNotice(_batchMessage(items.length, requested));
     } finally {
       if (mounted) setState(() => queueing = false);
     }
@@ -4367,7 +4561,11 @@ class _ScopeScreenState extends State<ScopeScreen> {
       borderRadius: BorderRadius.circular(4),
       child: InkWell(
         key: ValueKey('scope-media-${item.id}'),
-        onTap: selecting ? () => _toggleSelected(item) : () => _open(index),
+        onTap: queueing
+            ? null
+            : selecting
+            ? () => _toggleSelected(item)
+            : () => _open(index),
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -4385,7 +4583,7 @@ class _ScopeScreenState extends State<ScopeScreen> {
                 bottom: 7,
                 child: _VideoDurationBadge(item.duration),
               ),
-            if (selecting) ...[
+            if (selecting || pendingOnly) ...[
               Positioned(
                 right: 6,
                 top: 6,
@@ -4403,7 +4601,8 @@ class _ScopeScreenState extends State<ScopeScreen> {
                   ),
                 ),
             ],
-            if (focusedIndex == index &&
+            if (!pendingOnly &&
+                focusedIndex == index &&
                 widget.scope.key.startsWith('month:') &&
                 !selecting)
               const Positioned(
@@ -4425,7 +4624,7 @@ class _ScopeScreenState extends State<ScopeScreen> {
                   ),
                 ),
               ),
-            if (focusedIndex == index)
+            if (!pendingOnly && focusedIndex == index)
               Positioned.fill(
                 child: IgnorePointer(
                   child: DecoratedBox(
@@ -4443,20 +4642,23 @@ class _ScopeScreenState extends State<ScopeScreen> {
     );
   }
 
+  bool get _showFilter =>
+      !widget.queueOnly &&
+      !showingAlbums &&
+      libraryTimeMode == _LibraryTimeMode.all &&
+      widget.app.downAction == DownSwipeAction.pending;
+
   Widget _mediaGrid() {
     if (count == 0) {
-      return const Center(child: Text('这里还没有可浏览的媒体'));
+      return Center(child: Text(pendingOnly ? '暂无待定项目' : '这里还没有可浏览的媒体'));
     }
     final items = selectionItems;
-    final itemCount = selecting && items != null ? items.length : count;
-    final showsPendingFilter =
-        !selecting &&
-        !showingAlbums &&
-        libraryTimeMode == _LibraryTimeMode.all &&
-        widget.app.downAction == DownSwipeAction.pending;
+    final itemCount = (selecting || pendingOnly) && items != null
+        ? items.length
+        : count;
     final padding = EdgeInsets.fromLTRB(
       4,
-      _appHeaderInset(context) + (showsPendingFilter ? 50 : 6),
+      _appHeaderInset(context) + (_showFilter ? 50 : 6),
       4,
       widget.scope.key == Scope.all.key && !pendingOnly ? 116 : 82,
     );
@@ -4471,13 +4673,14 @@ class _ScopeScreenState extends State<ScopeScreen> {
         itemCount: itemCount,
         selectionKeyBuilder: (index) =>
             ValueKey('scope-select-${items?[index].id ?? index}'),
-        enabled: selecting && items != null,
+        enabled: (selecting || pendingOnly) && items != null,
+        longPress: pendingOnly,
         busy: queueing,
         isSelected: (index) =>
             items != null && selected.containsKey(items[index].id),
         onSelectionChanged: _updateSelectedIndexes,
         itemBuilder: (context, index) {
-          if (selecting && items != null) {
+          if ((selecting || pendingOnly) && items != null) {
             return _scopeMediaTile(items[index], index);
           }
           if (monthItems != null) {
@@ -4619,6 +4822,8 @@ class _ScopeScreenState extends State<ScopeScreen> {
           : _scopeName(widget.scope),
       subtitle: showingAlbums
           ? '按相册浏览'
+          : pendingOnly
+          ? '共 $count 项 · 已选 ${selected.length} 项'
           : selecting
           ? '已选择 ${selected.length} 项'
           : '$count 个项目',
@@ -4630,21 +4835,30 @@ class _ScopeScreenState extends State<ScopeScreen> {
               onPressed: count == 0 || queueing ? null : () => _open(null),
             ),
         if (!showingAlbums && libraryTimeMode == _LibraryTimeMode.all)
-          _HeaderSelectButton(
-            selecting: selecting,
-            onPressed: count == 0 || queueing || selectionLoading
-                ? null
-                : _toggleSelecting,
-          ),
+          if (pendingOnly)
+            Padding(
+              padding: const EdgeInsets.only(right: 10),
+              child: TextButton(
+                key: const Key('pending-select-all'),
+                onPressed: queueing || count == 0 ? null : _toggleAllPending,
+                child: Text(
+                  count > 0 && selected.length == count ? '取消全选' : '全选',
+                ),
+              ),
+            )
+          else
+            _HeaderSelectButton(
+              selecting: selecting,
+              onPressed: count == 0 || queueing || selectionLoading
+                  ? null
+                  : _toggleSelecting,
+            ),
       ],
     ),
     body: Stack(
       children: [
         Positioned.fill(child: _content()),
-        if (!selecting &&
-            !showingAlbums &&
-            libraryTimeMode == _LibraryTimeMode.all &&
-            widget.app.downAction == DownSwipeAction.pending)
+        if (!selecting && _showFilter)
           Positioned(
             top: _appHeaderInset(context) + 4,
             right: 12,
@@ -4652,13 +4866,19 @@ class _ScopeScreenState extends State<ScopeScreen> {
               radius: 16,
               child: TextButton.icon(
                 key: const Key('pending-filter-entry'),
-                onPressed: () {
-                  setState(() {
-                    pendingOnly = !pendingOnly;
-                    _leaveSelection();
-                  });
-                  _refresh();
-                },
+                onPressed: queueing || selectionLoading
+                    ? null
+                    : () {
+                        setState(() {
+                          pendingOnly = !pendingOnly;
+                          _leaveSelection();
+                          count = 0;
+                          monthItems = null;
+                          days = const [];
+                          focusedIndex = null;
+                        });
+                        _refresh();
+                      },
                 style: TextButton.styleFrom(
                   foregroundColor: _night(context)
                       ? _accent(context)
@@ -4731,11 +4951,12 @@ class _ScopeScreenState extends State<ScopeScreen> {
           ),
         if (widget.scope.key == Scope.all.key && !pendingOnly && !selecting)
           _libraryControls(),
-        if (selecting)
+        if (selecting || pendingOnly && count > 0)
           _BatchQueueBar(
             selectedCount: selected.length,
             busy: queueing,
             onQueue: _queueSelected,
+            onKeep: pendingOnly ? _keepPending : null,
           ),
       ],
     ),
@@ -5173,6 +5394,151 @@ class _ReviewScreenState extends State<ReviewScreen>
   bool filmstripSelecting = false;
   int filmstripSelectionRequest = 0;
   int queueCount = 0;
+  bool get _canMarkPending =>
+      !widget.pendingOnly && widget.app.downAction == DownSwipeAction.pending;
+  int pendingCount = 0;
+  Future<void> _readCounts() async {
+    queueCount = (await widget.app.store.queue()).length;
+    if (_canMarkPending) {
+      pendingCount = await widget.app.store.count(Scope.all, pendingOnly: true);
+    }
+  }
+
+  Future<void> _visitQueue({required bool pending}) async {
+    if (busy) return;
+    if (pending) {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ScopeScreen(
+            widget.app,
+            Scope.all,
+            initialPendingOnly: true,
+            queueOnly: true,
+          ),
+        ),
+      );
+    } else {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => QueueScreen(widget.app, onRemoved: _confirmedRemoval),
+        ),
+      );
+    }
+    if (!mounted) return;
+    final latest = await widget.app.store.queue();
+    final marks = {for (final row in latest) row['media_id']: row};
+    final pendingNow = _canMarkPending
+        ? await widget.app.store.count(Scope.all, pendingOnly: true)
+        : 0;
+    if (!mounted) return;
+    final oldHistory = undoHistory.length;
+    // Decisions made from either inbox supersede earlier swipe actions.
+    final livePending =
+        pending && undoHistory.any((item) => item.snapshot.pendingAt != null)
+        ? (await widget.app.store.list(
+            Scope.all,
+            pendingOnly: true,
+          )).map((item) => item.id).toSet()
+        : null;
+    if (!mounted) return;
+    final changed = queueCount != latest.length || pendingCount != pendingNow;
+    setState(() {
+      queueCount = latest.length;
+      pendingCount = pendingNow;
+      undoHistory.removeWhere((entry) {
+        final stamp = entry.snapshot.queuedAt;
+        if (stamp == null) {
+          return entry.snapshot.pendingAt != null &&
+              livePending != null &&
+              !livePending.contains(entry.item.id);
+        }
+        final row = marks[entry.item.id];
+        return row == null ||
+            row['marked_at'] != stamp ||
+            row['status'] != 'queued';
+      });
+    });
+    if (pending || changed || oldHistory != undoHistory.length) {
+      await _realignAfterQueue();
+    }
+  }
+
+  Widget _inboxButton({required bool pending}) {
+    final count = pending ? pendingCount : queueCount;
+    final button = _glassIcon(
+      key: Key(pending ? 'review-pending-inbox' : 'review-delete-inbox'),
+      tooltip: pending ? '待定队列' : '待删除队列',
+      icon: pending ? Icons.schedule_rounded : Icons.delete_outline_rounded,
+      tint: pending ? _pendingIconColor(context) : null,
+      onPressed: busy ? null : () => _visitQueue(pending: pending),
+      diameter: 44,
+      iconSize: 22,
+    );
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        if (pending)
+          button
+        else
+          ValueListenableBuilder<int>(
+            valueListenable: gestureFrame,
+            builder: (_, value, child) {
+              final progress =
+                  dragOffset.dy < 0 && dragOffset.dy.abs() > dragOffset.dx.abs()
+                  ? (dragOffset.dy.abs() / _verticalActionDistance).clamp(
+                      0.0,
+                      1.0,
+                    )
+                  : 0.0;
+              return Transform.scale(
+                key: const Key('delete-control-scale'),
+                scale: 1 + progress * .2,
+                child: child,
+              );
+            },
+            child: button,
+          ),
+        if (count > 0)
+          Positioned(
+            top: -3,
+            right: -3,
+            child: IgnorePointer(
+              child: Container(
+                key: Key(pending ? 'pending-count-badge' : 'queue-count-badge'),
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                constraints: const BoxConstraints(minWidth: 21, maxWidth: 38),
+                height: 21,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: pending ? const Color(0xff7045c4) : _skyBlue,
+                  borderRadius: BorderRadius.circular(15),
+                  border: Border.all(color: Colors.white, width: 1.3),
+                ),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    count > 99 ? '99+' : '$count',
+                    semanticsLabel: '$count 项',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Color _pendingIconColor(BuildContext context) => immersive || _night(context)
+      ? const Color(0xffc4a9ff)
+      : const Color(0xff7041bb);
+
   final List<_ReviewUndoEntry> undoHistory = [];
   bool currentFavorite = false;
   bool busy = false;
@@ -5314,7 +5680,7 @@ class _ReviewScreenState extends State<ReviewScreen>
           pendingOnly: widget.pendingOnly,
           unreviewedOnly: !widget.pendingOnly,
         );
-    queueCount = (await widget.app.store.queue()).length;
+    await _readCounts();
     if (widget.initialIndex != null) {
       if (sourceOrder != null) {
         index = _sourcePositionAt(widget.initialIndex!);
@@ -5449,7 +5815,9 @@ class _ReviewScreenState extends State<ReviewScreen>
       dragAxis = null;
       panOffset = Offset.zero;
     });
-    if (item != null) await widget.app.store.saveAnchor(widget.scope, item);
+    if (!widget.pendingOnly && item != null) {
+      await widget.app.store.saveAnchor(widget.scope, item);
+    }
     _prefetchAround(index);
     _centerFilmstrip();
   }
@@ -5549,7 +5917,9 @@ class _ReviewScreenState extends State<ReviewScreen>
         dragAxis = null;
         panOffset = Offset.zero;
       });
-      await widget.app.store.saveAnchor(widget.scope, loadedItem);
+      if (!widget.pendingOnly) {
+        await widget.app.store.saveAnchor(widget.scope, loadedItem);
+      }
       _prefetchAround(target);
     } finally {
       if (mounted && request == filmstripSelectionRequest) {
@@ -5744,7 +6114,9 @@ class _ReviewScreenState extends State<ReviewScreen>
           panOffset = Offset.zero;
         });
       }
-      await widget.app.store.saveAnchor(widget.scope, loadedItem);
+      if (!widget.pendingOnly) {
+        await widget.app.store.saveAnchor(widget.scope, loadedItem);
+      }
       _prefetchAround(index);
       _centerFilmstrip();
     } finally {
@@ -5784,22 +6156,27 @@ class _ReviewScreenState extends State<ReviewScreen>
         if (mounted) _showEdgeNotice('此项已移除或暂不可访问，未加入待删除');
         return;
       }
-      final snapshot = await widget.app.store.act(
-        widget.scope,
-        actedItem,
-        action,
-      );
-      if (snapshot != null) {
-        undoHistory.add(
-          _ReviewUndoEntry(
-            snapshot: snapshot,
-            item: actedItem,
-            preview: currentPreview,
-            originalIndex: previous,
-          ),
+      if (widget.pendingOnly && action == ReviewAction.delete) {
+        // A pending decision only transfers the mark. Keep normal browsing progress.
+        await widget.app.store.markBatch([actedItem]);
+      } else {
+        final snapshot = await widget.app.store.act(
+          widget.scope,
+          actedItem,
+          action,
         );
+        if (snapshot != null && !widget.pendingOnly) {
+          undoHistory.add(
+            _ReviewUndoEntry(
+              snapshot: snapshot,
+              item: actedItem,
+              preview: currentPreview,
+              originalIndex: previous,
+            ),
+          );
+        }
       }
-      queueCount = (await widget.app.store.queue()).length;
+      await _readCounts();
       final removedFromView =
           action != ReviewAction.skip &&
           (!widget.pendingOnly || action != ReviewAction.pending);
@@ -5852,8 +6229,15 @@ class _ReviewScreenState extends State<ReviewScreen>
           panOffset = Offset.zero;
         });
       }
-      if (loadedItem != null) {
+      if (loadedItem != null && !widget.pendingOnly) {
         await widget.app.store.saveAnchor(widget.scope, loadedItem);
+      }
+      if (widget.pendingOnly &&
+          total == 0 &&
+          mounted &&
+          Navigator.canPop(context)) {
+        await _exitReview();
+        return;
       }
       _prefetchAround(index);
       _centerFilmstrip();
@@ -6030,7 +6414,7 @@ class _ReviewScreenState extends State<ReviewScreen>
         _animateUndoTo(1, duration: const Duration(milliseconds: 360)),
         widget.app.store.undo(entry.snapshot),
       ]);
-      queueCount = (await widget.app.store.queue()).length;
+      await _readCounts();
       if (sourceItems != null) {
         sourceItems!.removeWhere((item) => item.id == entry.item.id);
         final restoredIndex = entry.originalIndex.clamp(0, sourceItems!.length);
@@ -6118,7 +6502,10 @@ class _ReviewScreenState extends State<ReviewScreen>
       if (latestQueueCount != queueCount) {
         setState(() => queueCount = latestQueueCount);
       }
-      if (current != null || latestQueueCount == 0 || exitPromptBypassed) {
+      if (widget.pendingOnly ||
+          current != null ||
+          latestQueueCount == 0 ||
+          exitPromptBypassed) {
         await _exitReview();
         return;
       }
@@ -6525,7 +6912,12 @@ class _ReviewScreenState extends State<ReviewScreen>
                       Align(
                         alignment: Alignment.topCenter,
                         child: Padding(
-                          padding: const EdgeInsets.fromLTRB(52, 0, 52, 0),
+                          padding: EdgeInsets.fromLTRB(
+                            50,
+                            0,
+                            _canMarkPending ? 104 : 50,
+                            0,
+                          ),
                           child: FittedBox(
                             fit: BoxFit.scaleDown,
                             child: Column(
@@ -6574,126 +6966,20 @@ class _ReviewScreenState extends State<ReviewScreen>
                           ),
                         ),
                       ),
-                      Align(
-                        alignment: Alignment.topRight,
-                        child: Stack(
-                          clipBehavior: Clip.none,
-                          children: [
-                            ValueListenableBuilder<int>(
-                              valueListenable: gestureFrame,
-                              builder: (context, _, _) {
-                                final progress =
-                                    dragOffset.dy < 0 &&
-                                        dragOffset.dy.abs() >
-                                            dragOffset.dx.abs()
-                                    ? (dragOffset.dy.abs() /
-                                              _verticalActionDistance)
-                                          .clamp(0.0, 1.0)
-                                    : 0.0;
-                                return Transform.scale(
-                                  key: const Key('delete-control-scale'),
-                                  scale: 1 + progress * 0.2,
-                                  child: _glassIcon(
-                                    tooltip: '待删除队列',
-                                    icon: Icons.inbox_outlined,
-                                    onPressed: busy
-                                        ? null
-                                        : () async {
-                                            await Navigator.push(
-                                              context,
-                                              MaterialPageRoute(
-                                                builder: (_) => QueueScreen(
-                                                  widget.app,
-                                                  onRemoved: _confirmedRemoval,
-                                                ),
-                                              ),
-                                            );
-                                            final latest = await widget
-                                                .app
-                                                .store
-                                                .queue();
-                                            if (!mounted) return;
-                                            final marks = {
-                                              for (final row in latest)
-                                                row['media_id']: row,
-                                            };
-                                            final changed =
-                                                latest.length != queueCount ||
-                                                undoHistory.any(
-                                                  (entry) =>
-                                                      entry.snapshot.queuedAt !=
-                                                          null &&
-                                                      marks[entry
-                                                              .item
-                                                              .id]?['marked_at'] !=
-                                                          entry
-                                                              .snapshot
-                                                              .queuedAt,
-                                                );
-                                            setState(() {
-                                              queueCount = latest.length;
-                                              undoHistory.removeWhere((entry) {
-                                                final stamp =
-                                                    entry.snapshot.queuedAt;
-                                                if (stamp == null) return false;
-                                                final row =
-                                                    marks[entry.item.id];
-                                                return row == null ||
-                                                    row['marked_at'] != stamp ||
-                                                    row['status'] != 'queued';
-                                              });
-                                            });
-                                            if (changed) {
-                                              await _realignAfterQueue();
-                                            }
-                                          },
-                                    diameter: 44,
-                                    iconSize: 20,
-                                    color: Color.lerp(
-                                      _appleGlass,
-                                      const Color(0xF2FF3B30),
-                                      progress,
-                                    )!,
-                                  ),
-                                );
-                              },
-                            ),
-                            if (queueCount > 0)
-                              Positioned(
-                                right: -2,
-                                top: -2,
-                                child: Container(
-                                  key: const Key('queue-count-badge'),
-                                  constraints: const BoxConstraints(
-                                    minWidth: 24,
-                                    minHeight: 24,
-                                  ),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: _systemBlue,
-                                    borderRadius: BorderRadius.circular(999),
-                                    border: Border.all(
-                                      color: Colors.white,
-                                      width: 1.5,
-                                    ),
-                                  ),
-                                  alignment: Alignment.center,
-                                  child: Text(
-                                    '$queueCount',
-                                    maxLines: 1,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                          ],
+                      if (!widget.pendingOnly)
+                        Align(
+                          alignment: Alignment.topRight,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (_canMarkPending) ...[
+                                _inboxButton(pending: true),
+                                const SizedBox(width: 7),
+                              ],
+                              _inboxButton(pending: false),
+                            ],
+                          ),
                         ),
-                      ),
                       if (!immersive &&
                           item != null &&
                           MediaQuery.sizeOf(context).height > 570)
@@ -6815,78 +7101,86 @@ class _ReviewScreenState extends State<ReviewScreen>
                         ),
                       Align(
                         alignment: Alignment.bottomCenter,
-                        child: Row(
-                          children: [
-                            _glassIcon(
-                              key: const Key('undo-control'),
-                              tooltip: '撤销上一步',
-                              icon: Icons.undo_rounded,
-                              onPressed: busy || undoHistory.isEmpty
-                                  ? null
-                                  : _undo,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: FilledButton.icon(
-                                key: const Key('sky-mark-delete'),
-                                style: FilledButton.styleFrom(
-                                  minimumSize: const Size.fromHeight(50),
-                                  shape: const StadiumBorder(),
-                                  backgroundColor: immersive
-                                      ? Colors.white
-                                      : _skyBlue,
-                                  foregroundColor: immersive
-                                      ? _primaryLabel
-                                      : Colors.white,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                  ),
-                                ),
-                                onPressed: busy || item == null
-                                    ? null
-                                    : () => _act(ReviewAction.delete),
-                                icon: const Icon(
-                                  Icons.arrow_upward_rounded,
-                                  size: 20,
-                                ),
-                                label: const FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Text(
-                                    '加入待删除',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 16,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            if (widget.pendingOnly)
-                              _glassIcon(
-                                key: const Key('pending-restore-control'),
-                                tooltip: '恢复',
-                                icon: Icons.undo_rounded,
-                                onPressed: busy || item == null
+                        child: widget.pendingOnly
+                            ? _PendingActions(
+                                onKeep: busy || item == null
                                     ? null
                                     : () => _act(ReviewAction.restore),
-                              )
-                            else
-                              _glassIcon(
-                                key: const Key('favorite-control'),
-                                tooltip: currentFavorite ? '取消收藏' : '收藏',
-                                icon: currentFavorite
-                                    ? Icons.favorite_rounded
-                                    : Icons.favorite_border_rounded,
-                                onPressed: busy || item == null
+                                onQueue: busy || item == null
                                     ? null
-                                    : _toggleFavorite,
-                                color: currentFavorite
-                                    ? const Color(0xD9E9A23B)
-                                    : _appleGlass,
+                                    : () => _act(ReviewAction.delete),
+                              )
+                            : Row(
+                                children: [
+                                  _glassIcon(
+                                    key: const Key('undo-control'),
+                                    tooltip: '撤销上一步',
+                                    icon: Icons.undo_rounded,
+                                    onPressed: busy || undoHistory.isEmpty
+                                        ? null
+                                        : _undo,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  if (_canMarkPending) ...[
+                                    _glassIcon(
+                                      key: const Key('review-mark-pending'),
+                                      tooltip: '标为待定',
+                                      icon: Icons.schedule_rounded,
+                                      tint: _pendingIconColor(context),
+                                      onPressed: busy || item == null
+                                          ? null
+                                          : () => _act(ReviewAction.pending),
+                                    ),
+                                    const SizedBox(width: 8),
+                                  ],
+                                  Expanded(
+                                    child: FilledButton.icon(
+                                      key: const Key('sky-mark-delete'),
+                                      style: FilledButton.styleFrom(
+                                        minimumSize: const Size.fromHeight(50),
+                                        shape: const StadiumBorder(),
+                                        backgroundColor: _skyBlue,
+                                        foregroundColor: Colors.white,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                        ),
+                                      ),
+                                      onPressed: busy || item == null
+                                          ? null
+                                          : () => _act(ReviewAction.delete),
+                                      icon: const Icon(
+                                        Icons.delete_outline_rounded,
+                                        size: 20,
+                                      ),
+                                      label: const FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        child: Text(
+                                          '加入待删除',
+                                          maxLines: 1,
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 16,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  _glassIcon(
+                                    key: const Key('favorite-control'),
+                                    tooltip: currentFavorite ? '取消收藏' : '收藏',
+                                    icon: currentFavorite
+                                        ? Icons.favorite_rounded
+                                        : Icons.favorite_border_rounded,
+                                    onPressed: busy || item == null
+                                        ? null
+                                        : _toggleFavorite,
+                                    color: currentFavorite
+                                        ? const Color(0xD9E9A23B)
+                                        : _appleGlass,
+                                  ),
+                                ],
                               ),
-                          ],
-                        ),
                       ),
                     ],
                   ),
@@ -6920,6 +7214,7 @@ class _ReviewScreenState extends State<ReviewScreen>
     double diameter = 48,
     double iconSize = 22,
     Color color = _appleGlass,
+    Color? tint,
   }) => _GlassIconButton(
     buttonKey: key,
     tooltip: tooltip,
@@ -6932,7 +7227,7 @@ class _ReviewScreenState extends State<ReviewScreen>
         : color == _appleGlass
         ? _card(context)
         : color,
-    foregroundColor: immersive ? Colors.white : _ink(context),
+    foregroundColor: tint ?? (immersive ? Colors.white : _ink(context)),
   );
 }
 
@@ -8253,11 +8548,10 @@ class _QueueScreenState extends State<QueueScreen> {
                   Row(
                     children: [
                       Expanded(
-                        flex: 2,
                         child: _GlassActionButton(
                           buttonKey: const Key('queue-restore-selected'),
-                          icon: Icons.undo_rounded,
-                          label: '保留 ${selected.length} 项',
+                          icon: Icons.restore_rounded,
+                          label: '移出待删 ${selected.length} 项',
                           onPressed: busy || selected.isEmpty
                               ? null
                               : () => _restore(selected.toList()),
@@ -8265,7 +8559,6 @@ class _QueueScreenState extends State<QueueScreen> {
                       ),
                       const SizedBox(width: 12),
                       Expanded(
-                        flex: 3,
                         child: _GlassActionButton(
                           buttonKey: const Key('queue-delete-selected'),
                           icon: Icons.delete_outline_rounded,
@@ -8662,8 +8955,8 @@ class _QueuePreviewScreenState extends State<QueuePreviewScreen>
                               Expanded(
                                 child: _GlassActionButton(
                                   buttonKey: const Key('queue-preview-keep'),
-                                  icon: Icons.undo_rounded,
-                                  label: '保留此项',
+                                  icon: Icons.restore_rounded,
+                                  label: '移出待删',
                                   onPressed: busy
                                       ? null
                                       : () => _act(keep: true),

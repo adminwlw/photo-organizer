@@ -453,6 +453,171 @@ class _SpecialMediaState extends State<_SpecialMedia> {
   List<MediaRecord> items = [];
   int cutoff = 0, minimum = 0, revision = 0;
   String sort = '大小';
+  bool detailed = false;
+  final videoGrid = ScrollController();
+  @override
+  void dispose() {
+    videoGrid.dispose();
+    super.dispose();
+  }
+
+  void _toggleAll(List<MediaRecord> list) {
+    final available = list
+        .map((e) => e.id)
+        .where((id) => !protected.contains(id))
+        .toSet();
+    setState(() {
+      if (selected.containsAll(available)) {
+        selected.clear();
+      } else {
+        selected.addAll(available);
+      }
+    });
+  }
+
+  Widget _videoGrid(List<MediaRecord> list) {
+    final labelHeight =
+        MediaQuery.textScalerOf(context).scale(13).clamp(13.0, 21.0) + 16;
+    return _DragSelectableGrid(
+      gridKey: const PageStorageKey('video-grid'),
+      controller: videoGrid,
+      padding: const EdgeInsets.fromLTRB(10, 5, 10, 14),
+      crossAxisCount: _queueColumns(MediaQuery.sizeOf(context).width),
+      labelHeight: labelHeight,
+      longPress: true,
+      enabled: true,
+      busy: busy || measuring,
+      itemCount: list.length,
+      selectionKeyBuilder: (index) =>
+          ValueKey('video-select-${list[index].id}'),
+      isSelected: (index) => selected.contains(list[index].id),
+      canSelect: (index) => !protected.contains(list[index].id),
+      onSelectionChanged: (indexes) => setState(() {
+        selected
+          ..clear()
+          ..addAll(
+            indexes
+                .map((i) => list[i].id)
+                .where((id) => !protected.contains(id)),
+          );
+      }),
+      itemBuilder: (_, i) {
+        final item = list[i], bytes = sizes[list[i].id] ?? 0;
+        final marked = selected.contains(item.id);
+        final sizeText = bytes > 0
+            ? _formatResultBytes(bytes)
+            : measuring
+            ? '读取中…'
+            : '大小未知';
+        return Semantics(
+          selected: marked,
+          button: true,
+          label: '视频，${_formatMediaDuration(item.duration)}，$sizeText',
+          child: InkWell(
+            key: ValueKey('video-cell-${item.id}'),
+            borderRadius: BorderRadius.circular(12),
+            onTap: busy ? null : () => _view(list, i),
+            child: Column(
+              children: [
+                Expanded(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(11),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        MediaThumb(
+                          widget.app.media,
+                          item.id,
+                          width: 420,
+                          height: 420,
+                          fit: BoxFit.cover,
+                        ),
+                        const DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [Colors.transparent, Colors.black45],
+                              stops: [.56, 1],
+                            ),
+                          ),
+                        ),
+                        Positioned(
+                          top: 6,
+                          right: 6,
+                          child: protected.contains(item.id)
+                              ? const Tooltip(
+                                  message: '已保护收藏',
+                                  child: Icon(
+                                    Icons.favorite_rounded,
+                                    color: Color(0xffff527f),
+                                    shadows: [
+                                      Shadow(
+                                        color: Colors.black54,
+                                        blurRadius: 6,
+                                      ),
+                                    ],
+                                  ),
+                                )
+                              : _SelectionMarker(selected: marked),
+                        ),
+                        Positioned(
+                          left: 6,
+                          right: 6,
+                          bottom: 6,
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.play_arrow_rounded,
+                                color: Colors.white,
+                                size: 19,
+                              ),
+                              const Spacer(),
+                              Flexible(
+                                flex: 4,
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: _VideoDurationBadge(item.duration),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (marked)
+                          DecoratedBox(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(11),
+                              border: Border.all(width: 3, color: _skyBlue),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  height: labelHeight,
+                  child: Center(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        sizeText,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: marked ? _accent(context) : _ink(context),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   bool loading = true, busy = false, measuring = false, failed = false;
   bool get videos => widget.scope == Scope.videos;
   @override
@@ -565,7 +730,11 @@ class _SpecialMediaState extends State<_SpecialMedia> {
       final added = await widget.app.queueBatch(widget.scope, records);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(_batchMessage(added.length, records.length))),
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          margin: const EdgeInsets.fromLTRB(16, 0, 16, 82),
+          content: Text(_batchMessage(added.length, records.length)),
+        ),
       );
       await _load();
     } finally {
@@ -580,7 +749,7 @@ class _SpecialMediaState extends State<_SpecialMedia> {
             child: Icon(Icons.favorite, color: Colors.pink),
           )
         : IconButton(
-            onPressed: busy
+            onPressed: busy || measuring
                 ? null
                 : () => setState(() {
                     if (!selected.remove(item.id)) selected.add(item.id);
@@ -597,20 +766,42 @@ class _SpecialMediaState extends State<_SpecialMedia> {
         title: videos ? '视频' : '截图',
         actions: [
           if (videos)
+            IconButton(
+              key: const Key('video-layout'),
+              tooltip: detailed ? '缩略图视图' : '详细列表',
+              onPressed: busy
+                  ? null
+                  : () => setState(() => detailed = !detailed),
+              icon: Icon(
+                detailed ? Icons.grid_view_rounded : Icons.view_list_rounded,
+                color: _accent(context),
+              ),
+            ),
+          if (videos)
             PopupMenuButton<String>(
               tooltip: '排序',
+              enabled: !busy && !measuring,
               initialValue: sort,
-              onSelected: (s) => setState(() => sort = s),
+              onSelected: (s) {
+                if (videoGrid.hasClients) videoGrid.jumpTo(0);
+                setState(() => sort = s);
+              },
               itemBuilder: (_) => [
                 for (final name in ['大小', '时长', '时间'])
                   PopupMenuItem(value: name, child: Text('按$name排序')),
               ],
               child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Text('按$sort ↓'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 14,
+                ),
+                child: Text(
+                  '按$sort ↓',
+                  style: TextStyle(color: _accent(context), fontSize: 14),
+                ),
               ),
             ),
-          if (selected.isNotEmpty)
+          if (!videos && selected.isNotEmpty)
             TextButton(
               onPressed: busy ? null : () => setState(selected.clear),
               child: const Text('取消'),
@@ -640,6 +831,7 @@ class _SpecialMediaState extends State<_SpecialMedia> {
                             ? null
                             : () => setState(() {
                                 if (videos) {
+                                  if (videoGrid.hasClients) videoGrid.jumpTo(0);
                                   minimum = n;
                                 } else {
                                   cutoff = n;
@@ -671,28 +863,88 @@ class _SpecialMediaState extends State<_SpecialMedia> {
                 ],
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 5),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      measuring
-                          ? '正在读取文件大小…'
-                          : '共 ${list.length} 项${videos ? _sizeSuffix(list.map((item) => item.id), sizes) : ""}',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: _muted(context)),
+            if (videos)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        measuring
+                            ? '正在读取文件大小…'
+                            : '共 ${list.length} 项${_sizeSuffix(list.map((item) => item.id), sizes)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: _muted(context), fontSize: 13),
+                      ),
                     ),
-                  ),
-                  if (widget.app.protectFavorites)
-                    Text(
-                      '跳过收藏',
-                      style: TextStyle(color: _accent(context), fontSize: 12),
+                    SizedBox(
+                      height: 42,
+                      child: selected.isNotEmpty
+                          ? TextButton(
+                              key: const Key('video-clear-selection'),
+                              onPressed: busy
+                                  ? null
+                                  : () => setState(selected.clear),
+                              child: const Text('取消选择'),
+                            )
+                          : Center(
+                              child: Text(
+                                widget.app.protectFavorites ? '跳过收藏' : '长按可多选',
+                                style: TextStyle(
+                                  color: _muted(context),
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ),
                     ),
-                ],
+                    if (list.isNotEmpty)
+                      TextButton(
+                        key: const Key('video-select-all'),
+                        onPressed:
+                            busy ||
+                                measuring ||
+                                list.every((e) => protected.contains(e.id))
+                            ? null
+                            : () => _toggleAll(list),
+                        child: Text(
+                          list.any((e) => !protected.contains(e.id)) &&
+                                  list.every(
+                                    (e) =>
+                                        protected.contains(e.id) ||
+                                        selected.contains(e.id),
+                                  )
+                              ? '取消全选'
+                              : '全选',
+                        ),
+                      ),
+                  ],
+                ),
+              )
+            else
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 5,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '共 ${list.length} 项',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: _muted(context)),
+                      ),
+                    ),
+                    if (widget.app.protectFavorites)
+                      Text(
+                        '跳过收藏',
+                        style: TextStyle(color: _accent(context), fontSize: 12),
+                      ),
+                  ],
+                ),
               ),
-            ),
             if (measuring) const LinearProgressIndicator(),
             Expanded(
               child: loading
@@ -706,8 +958,11 @@ class _SpecialMediaState extends State<_SpecialMedia> {
                     )
                   : list.isEmpty
                   ? const Center(child: Text('没有符合条件的项目'))
+                  : videos && !detailed
+                  ? _videoGrid(list)
                   : videos
                   ? ListView.separated(
+                      key: const PageStorageKey('video-details'),
                       padding: const EdgeInsets.all(14),
                       itemCount: list.length,
                       separatorBuilder: (_, _) => const SizedBox(height: 7),
@@ -827,11 +1082,20 @@ class _SpecialMediaState extends State<_SpecialMedia> {
               child: FilledButton.icon(
                 style: FilledButton.styleFrom(
                   minimumSize: const Size.fromHeight(50),
+                  backgroundColor: _skyBlue,
+                  foregroundColor: Colors.white,
+                  disabledForegroundColor: _muted(context),
+                  disabledBackgroundColor: _night(context)
+                      ? const Color(0xff263346)
+                      : const Color(0xffe6edf7),
                 ),
                 onPressed: selected.isEmpty || busy ? null : _queue,
-                icon: const Icon(Icons.inbox_outlined),
-                label: Text(
-                  '加入待删除 ${selected.length} 项${videos ? _sizeSuffix(selected, sizes) : ""}',
+                icon: const Icon(Icons.delete_outline_rounded),
+                label: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    '加入待删除 ${selected.length} 项${videos ? _sizeSuffix(selected, sizes) : ""}',
+                  ),
                 ),
               ),
             ),
