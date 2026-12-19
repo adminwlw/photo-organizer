@@ -15,6 +15,7 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    LYRegisterPhotoReview(engineBridge.applicationRegistrar.messenger())
     let handler = HardwareVolumeStreamHandler()
     let channel = FlutterEventChannel(
       name: "com.sim360.albumcleaner/hardware_volume",

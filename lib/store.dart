@@ -169,7 +169,7 @@ class AppStore {
   Future<void> discardMissingMark(String id, int markedAt) async {
     await db.rawDelete(
       """DELETE FROM delete_queue WHERE media_id = ?
-      AND marked_at = ? AND NOT EXISTS
+      AND marked_at = ? AND status != 'submitting' AND NOT EXISTS
       (SELECT 1 FROM media_cache WHERE id = ?)""",
       [id, markedAt, id],
     );
@@ -206,9 +206,6 @@ class AppStore {
         await db.execute('''CREATE TABLE media_review (
           media_id TEXT PRIMARY KEY, decision TEXT NOT NULL CHECK(decision = 'kept'),
           updated_at INTEGER NOT NULL)''');
-        await db.execute('''CREATE TABLE delete_queue (
-          media_id TEXT PRIMARY KEY, marked_at INTEGER NOT NULL,
-          status TEXT NOT NULL, last_error TEXT)''');
         await db.execute('''CREATE TABLE media_favorite (
           media_id TEXT PRIMARY KEY, created_at INTEGER NOT NULL)''');
         await db.execute('''CREATE TABLE media_similarity (
@@ -223,6 +220,16 @@ class AppStore {
           '''CREATE TABLE app_settings (
           key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL)''',
         );
+      },
+      onOpen: (db) async {
+        // Older partial databases may have an index but no queue yet.
+        await db.execute('''CREATE TABLE IF NOT EXISTS delete_queue (
+          media_id TEXT PRIMARY KEY, marked_at INTEGER NOT NULL,
+          status TEXT NOT NULL, last_error TEXT)''');
+        // A previous process cannot complete its pending platform callback.
+        await db.update('delete_queue', {
+          'status': 'unknown',
+        }, where: "status = 'submitting'");
       },
       onUpgrade: (db, oldVersion, _) async {
         if (oldVersion < 2) {
@@ -302,6 +309,11 @@ class AppStore {
       'DELETE FROM media_similarity_group WHERE media_id NOT IN (SELECT id FROM media_cache)',
     );
   }
+
+  Future<Set<String>> indexedIds() async => {
+    for (final row in await db.query('media_cache', columns: ['id']))
+      row['id'] as String,
+  };
 
   Future<List<MediaRecord>> photoRecords() async {
     final rows = await db.query(

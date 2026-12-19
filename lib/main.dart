@@ -1256,6 +1256,27 @@ class CleanerState extends ChangeNotifier {
   bool scanning = false;
   bool scanFailed = false;
   int scanRevision = 0;
+  int accessRevision = 0;
+  bool checkingAccess = false;
+  int _accessTicket = 0;
+  Set<String>? _limitedIds;
+  Future<void>? _activeScan;
+  Future<Map<String, String>>? _submission;
+
+  Future<Map<String, String>> submitReviewed(List<String> ids) async {
+    if (_submission != null) throw StateError('删除确认尚未结束');
+    final request = media.deleteReviewedMedia(store, ids);
+    _submission = request;
+    try {
+      final result = await request;
+      // Do not dismiss the result screen for our own confirmed removals.
+      _limitedIds?.removeAll(result.keys.where((id) => result[id] == 'confirmedRemoved'));
+      return result;
+    } finally {
+      _submission = null;
+    }
+  }
+
   PermissionState? permissionState;
   ThemeMode appearance = ThemeMode.system;
   bool protectFavorites = true;
@@ -1314,10 +1335,10 @@ class CleanerState extends ChangeNotifier {
     _storageSummaryFuture = request;
     try {
       final result = await request;
-      storageSummary = result;
+      if (identical(_storageSummaryFuture, request)) storageSummary = result;
       return result;
     } finally {
-      _storageSummaryFuture = null;
+      if (identical(_storageSummaryFuture, request)) _storageSummaryFuture = null;
     }
   }
 
@@ -1330,7 +1351,7 @@ class CleanerState extends ChangeNotifier {
     final onboardedRequest = store.setting('onboarded');
     final downActionRequest = store.setting('down_swipe_action');
     final monthsRequest = store.months();
-    final permissionRequest = media.permission();
+    final permissionRequest = _readAccess();
     appearance = switch (await store.setting('sky_theme')) {
       'light' => ThemeMode.light,
       'dark' => ThemeMode.dark,
@@ -1347,27 +1368,26 @@ class CleanerState extends ChangeNotifier {
     };
     months = await monthsRequest;
     permissionState = await permissionRequest;
+    checkingAccess = onboarded && permissionState == PermissionState.limited;
     ready = true;
     notifyListeners();
   }
 
   Future<void> finishOnboarding({bool requestAccess = true}) async {
     await store.setSetting('onboarded', '1');
+    if (requestAccess) await media.requestPermission();
     onboarded = true;
-    if (requestAccess) permissionState = await media.requestPermission();
-    notifyListeners();
-    if (permissionState!.hasAccess) await refresh();
+    await refresh(revalidate: true);
   }
 
   Future<void> requestPermission() async {
-    permissionState = await media.requestPermission();
-    notifyListeners();
-    if (permissionState!.hasAccess) await refresh();
+    await media.requestPermission();
+    await refresh(revalidate: true);
   }
 
   Future<void> managePermission() async {
     await media.managePermission(permissionState!);
-    await refresh();
+    await refresh(revalidate: true);
   }
 
   Future<void> setDownAction(DownSwipeAction action) async {
@@ -1376,26 +1396,104 @@ class CleanerState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> refresh() async {
-    if (scanning) return;
-    permissionState = await media.permission();
-    if (!permissionState!.hasAccess) {
+  Future<PermissionState> _readAccess() async {
+    try {
+      return await media.permission();
+    } catch (_) {
+      return PermissionState.denied;
+    }
+  }
+
+  void _dropMediaViews() {
+    accessRevision++;
+    invalidateStorageSummary();
+    PaintingBinding.instance.imageCache
+      ..clear()
+      ..clearLiveImages();
+  }
+
+  Future<void> refresh({bool revalidate = false}) async {
+    // Never let an existing library scan delay a permission check.
+    final ticket = ++_accessTicket;
+    if (revalidate && !checkingAccess) {
+      checkingAccess = true;
+      notifyListeners();
+    }
+    final next = await _readAccess();
+    if (ticket != _accessTicket) return;
+    final previous = permissionState;
+    permissionState = next;
+    if (previous != next) {
+      _limitedIds = null;
+      _dropMediaViews();
+    }
+    // A limited grant can change its contents without changing the enum.
+    final wasChecking = checkingAccess;
+    checkingAccess = next == PermissionState.limited;
+    if (!next.hasAccess) {
+      months = [];
       notifyListeners();
       return;
     }
+    if (wasChecking || previous != next || checkingAccess) notifyListeners();
+    final pending = _activeScan;
+    if (pending != null) await pending;
+    if (ticket != _accessTicket) return;
+    final scan = _scanLibrary(ticket, next);
+    _activeScan = scan;
+    await scan;
+    if (identical(_activeScan, scan)) _activeScan = null;
+  }
+
+  Future<void> _scanLibrary(int ticket, PermissionState access) async {
     scanning = true;
     scanFailed = false;
     try {
+      // The native confirmation dialog can also trigger a foreground event.
+      if (access == PermissionState.limited && _submission != null) {
+        await _submission;
+        if (ticket != _accessTicket) return;
+      }
       await media.scan(store, (_) {});
-      months = await store.months();
+      if (ticket != _accessTicket) return;
+      final updated = await store.months();
+      if (access == PermissionState.limited) {
+        final ids = await store.indexedIds();
+        final latest = await _readAccess();
+        if (ticket != _accessTicket) return;
+        if (latest != access) {
+          _limitedIds = null;
+          permissionState = latest;
+          _dropMediaViews();
+          return;
+        }
+        final old = _limitedIds;
+        if (old != null && (old.length != ids.length || !old.containsAll(ids))) {
+          _dropMediaViews();
+        }
+        _limitedIds = ids;
+      }
+      if (ticket != _accessTicket) return;
+      months = updated;
       scanRevision++;
     } catch (_) {
+      if (ticket != _accessTicket) return;
       scanFailed = true;
+      if (access == PermissionState.limited) {
+        _limitedIds = null;
+        _dropMediaViews();
+      }
     } finally {
       scanning = false;
-      notifyListeners();
+      if (ticket == _accessTicket) {
+        checkingAccess = false;
+        notifyListeners();
+      }
     }
   }
+
+  bool get limitedIndexUnavailable =>
+      permissionState == PermissionState.limited && _limitedIds == null;
 }
 
 class CleanerApp extends StatefulWidget {
@@ -1407,6 +1505,7 @@ class CleanerApp extends StatefulWidget {
 }
 
 class _CleanerAppState extends State<CleanerApp> with WidgetsBindingObserver {
+  bool _away = false;
   @override
   void initState() {
     super.initState();
@@ -1435,15 +1534,35 @@ class _CleanerAppState extends State<CleanerApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && widget.state.onboarded) {
-      widget.state.refresh();
-    }
+    if (!widget.state.onboarded) return;
+    final away = state != AppLifecycleState.resumed;
+    if (!away) unawaited(widget.state.refresh(revalidate: true));
+    if (_away != away) setState(() => _away = away);
   }
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: widget.state,
     builder: (context, _) => MaterialApp(
+      // Changing home alone leaves routes pushed above it visible.
+      key: ValueKey(widget.state.accessRevision),
+      builder: (context, navigator) {
+        final shield = _away || widget.state.checkingAccess;
+        return ColoredBox(
+          color: Theme.of(context).scaffoldBackgroundColor,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              TickerMode(
+                enabled: !shield,
+                child: Offstage(offstage: shield, child: navigator),
+              ),
+              if (shield && !_away)
+                const Center(child: CircularProgressIndicator()),
+            ],
+          ),
+        );
+      },
       title: '留影有序',
       themeMode: widget.state.appearance,
       darkTheme: _skyDarkTheme(),
@@ -1625,6 +1744,16 @@ class _CleanerAppState extends State<CleanerApp> with WidgetsBindingObserver {
             );
           }
           if (!app.permissionState!.hasAccess) return PermissionScreen(app);
+          if (app.limitedIndexUnavailable) {
+            return Scaffold(
+              body: Center(
+                child: TextButton(
+                  onPressed: () => app.refresh(revalidate: true),
+                  child: const Text('无法核对已授权的照片，点此重试'),
+                ),
+              ),
+            );
+          }
           return HomeScreen(app);
         },
       ),
@@ -7792,7 +7921,7 @@ class MediaView extends StatefulWidget {
   State<MediaView> createState() => _MediaViewState();
 }
 
-class _MediaViewState extends State<MediaView> {
+class _MediaViewState extends State<MediaView> with WidgetsBindingObserver {
   VideoPlayerController? player;
   bool loading = false;
   bool muted = true;
@@ -7807,6 +7936,7 @@ class _MediaViewState extends State<MediaView> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _listenForHardwareVolume();
     if (widget.item.type == 2 && widget.autoplay) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _play());
@@ -7814,7 +7944,16 @@ class _MediaViewState extends State<MediaView> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) return;
+    livePhotoPressed = false;
+    livePhotoPlaying = false;
+    unawaited(player?.pause());
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     unawaited(volumeButtonSubscription?.cancel());
     player?.removeListener(_handlePlayback);
     player?.dispose();
@@ -7851,7 +7990,7 @@ class _MediaViewState extends State<MediaView> {
   }
 
   Future<void> _play() async {
-    if (loading) return;
+    if (!mounted || loading) return;
     if (player != null) {
       if (videoCompleted) {
         videoCompleted = false;
@@ -7870,7 +8009,7 @@ class _MediaViewState extends State<MediaView> {
       final controller = VideoPlayerController.file(file);
       await controller.initialize();
       await controller.setVolume(0);
-      if (!mounted) {
+      if (!mounted || WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
         await controller.dispose();
         return;
       }
@@ -8604,26 +8743,23 @@ class _QueueScreenState extends State<QueueScreen> {
     setState(() => busy = true);
     try {
       final sizes = await widget.app.media.mediaSizes(ids);
-      final result = await widget.app.media.deleteReviewedMedia(
-        widget.app.store,
-        ids,
-      );
+      if (!mounted) return false;
+      final result = await widget.app.submitReviewed(ids);
       final removed = result.entries
           .where((e) => e.value == 'confirmedRemoved')
           .map((e) => e.key)
           .toSet();
+      if (!mounted) return false;
       if (removed.isNotEmpty) widget.onRemoved?.call(removed);
       await widget.app.refresh();
+      if (!mounted) return false;
       await _load();
       if (!mounted) return false;
       final counts = <String, int>{};
       for (final status in result.values) {
         counts[status] = (counts[status] ?? 0) + 1;
       }
-      final removedIds = result.entries
-          .where((entry) => entry.value == 'confirmedRemoved')
-          .map((entry) => entry.key)
-          .toList();
+      final removedIds = removed;
       final removedBytes = removedIds.fold<int>(
         0,
         (sum, id) => sum + (sizes[id] ?? 0),
@@ -8664,7 +8800,13 @@ class _QueueScreenState extends State<QueueScreen> {
                           ),
                           const SizedBox(height: 14),
                           Text(
-                            removedIds.isEmpty ? '未删除任何项目' : '清理完成',
+                            removedIds.length == ids.length
+                                ? '清理完成'
+                                : removedIds.isNotEmpty
+                                ? '部分项目已清理'
+                                : counts['cancelled'] == ids.length
+                                ? '已取消删除'
+                                : '未确认删除成功',
                             style: TextStyle(
                               color: _ink(ctx),
                               fontWeight: FontWeight.w700,
@@ -8716,7 +8858,12 @@ class _QueueScreenState extends State<QueueScreen> {
                     Padding(
                       padding: const EdgeInsets.only(top: 10),
                       child: Text(
-                        '未处理 · 取消 ${counts['cancelled'] ?? 0} 项 · 不可访问 ${counts['missing'] ?? 0} 项 · 待核对 ${counts['unknown'] ?? 0} 项',
+                        [
+                          if (counts['cancelled'] case final n?) '已取消 $n 项',
+                          if (counts['failed'] case final n?) '删除失败 $n 项，请返回队列核对',
+                          if (counts['missing'] case final n?) '暂不可访问 $n 项',
+                          if (counts['unknown'] case final n?) '结果未确认 $n 项，请返回队列核对',
+                        ].join('\n'),
                       ),
                     ),
                 ],
@@ -9641,13 +9788,15 @@ class SettingsScreen extends StatelessWidget {
                 '清除本地整理记录',
                 style: TextStyle(color: _systemRed),
               ),
-              subtitle: const Text('不会删除系统照片'),
+              subtitle: const Text('包含应用内收藏和已忽略的相似分组'),
               onTap: () async {
                 final accepted = await showAdaptiveDialog<bool>(
                   context: context,
                   builder: (context) => AlertDialog.adaptive(
                     title: const Text('清除本地记录？'),
-                    content: const Text('将清除进度、待定、保留和待删除标记，不会删除系统照片。'),
+                    content: const Text(
+                      '将清除整理进度、待定、保留和待删除标记，以及应用内收藏和已忽略的相似分组。此操作无法撤回，不会删除系统照片或视频，也不会更改系统收藏。',
+                    ),
                     actions: [
                       TextButton(
                         onPressed: () => Navigator.pop(context, false),

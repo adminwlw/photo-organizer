@@ -1,7 +1,7 @@
 name: album_cleaner
 description: "本地相册整理与安全删除"
 publish_to: 'none'
-version: 0.2.7+71
+version: 0.2.8+72
 
 environment:
   sdk: ^3.13.5

@@ -4,6 +4,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:photo_manager/photo_manager.dart';
 
 import 'store.dart';
@@ -400,7 +401,33 @@ List<List<String>> groupSimilarPhotoHashes(
   return result;
 }
 
+enum _Presence { present, trashed, absent, unknown }
+
 class MediaRepository {
+  static const _review = MethodChannel('com.sim360.albumcleaner/photo_review');
+  bool get usesPhotoKit => Platform.isIOS;
+
+  // The native lookup distinguishes an empty result from a failed query,
+  // including failures that photo_manager converts to an empty result.
+  Future<_Presence> _presence(String id) async {
+    try {
+      final asset = await get(id);
+      if (asset != null) {
+        return asset.isTrashed ? _Presence.trashed : _Presence.present;
+      }
+      if (!Platform.isAndroid && !usesPhotoKit) return _Presence.absent;
+      final result = await _review.invokeMethod<String>('lookup', id);
+      return switch (result) {
+        'absent' => _Presence.absent,
+        'present' => _Presence.present,
+        'trashed' => _Presence.trashed,
+        _ => _Presence.unknown,
+      };
+    } catch (_) {
+      return _Presence.unknown;
+    }
+  }
+
   bool get supportsLivePhotoPlayback => Platform.isIOS;
 
   Future<PermissionState> permission() => PhotoManager.getPermissionState(
@@ -698,7 +725,14 @@ class MediaRepository {
     );
   }
 
-  Future<AssetEntity?> get(String id) => AssetEntity.fromId(id);
+  // Unlike AssetEntity.fromId, this public lookup propagates platform errors.
+  // Only the id is used by obtainForNewProperties.
+  Future<AssetEntity?> get(String id) => AssetEntity(
+    id: id,
+    typeInt: 0,
+    width: 0,
+    height: 0,
+  ).obtainForNewProperties();
 
   Future<AssetEntity?> readable(String id) async {
     try {
@@ -719,20 +753,16 @@ class MediaRepository {
     if (candidates.isEmpty || !(await permission()).isAuth) return;
     for (final row in candidates) {
       final id = row['media_id'] as String;
-      AssetEntity? asset;
-      try {
-        asset = await get(id);
-      } catch (_) {
-        continue;
-      }
-      if (asset != null && !asset.isTrashed) continue;
+      if (row['status'] == 'submitting') continue;
+      final state = await _presence(id);
+      if (state != _Presence.absent && state != _Presence.trashed) continue;
       if (!(await permission()).isAuth) return;
       await store.discardMissingMark(id, row['marked_at'] as int);
     }
   }
 
   Future<Uint8List?> thumbnail(String id, int width, int height) async {
-    final asset = await get(id);
+    final asset = await readable(id);
     return asset?.thumbnailDataWithSize(
       ThumbnailSize(width, height),
       quality: 85,
@@ -997,14 +1027,17 @@ class MediaRepository {
     final currentPermission = await permission();
     final assets = <AssetEntity>[];
     for (final id in ids) {
-      final asset = await readable(id);
-      if (asset == null) {
-        final status = currentPermission.isAuth ? 'missing' : 'unknown';
-        result[id] = status;
-        await store.setQueueStatus(id, status);
-      } else {
-        assets.add(asset);
+      try {
+        final asset = currentPermission.hasAccess ? await get(id) : null;
+        if (asset != null && !asset.isTrashed) {
+          assets.add(asset);
+          continue;
+        }
+        result[id] = currentPermission.isAuth ? 'missing' : 'unknown';
+      } catch (_) {
+        result[id] = 'unknown';
       }
+      await store.setQueueStatus(id, result[id]!);
     }
     // Android 11+ supports one system trash request for up to 2000 items.
     // Android 10 only grants recoverable delete access one item at a time.
@@ -1014,46 +1047,60 @@ class MediaRepository {
       for (final asset in batch) {
         await store.setQueueStatus(asset.id, 'submitting');
       }
-      List<String> returned;
+      final batchIds = batch.map((asset) => asset.id).toList();
+      final accepted = <String>{};
+      var unconfirmed = 'unknown';
       try {
-        returned = Platform.isAndroid && usesTrash
-            ? await PhotoManager.editor.android.moveToTrash(batch)
-            : await PhotoManager.editor.deleteWithIds(
-                batch.map((e) => e.id).toList(),
-              );
-      } catch (_) {
-        for (final asset in batch) {
-          result[asset.id] = 'unknown';
-          await store.setQueueStatus(asset.id, 'unknown');
-        }
-        continue;
-      }
-      final afterPermission = await permission();
-      for (final asset in batch) {
-        final id = asset.id;
-        if (!returned.contains(id)) {
-          result[id] = 'cancelled';
-          await store.setQueueStatus(id, 'queued');
-          continue;
-        }
-        AssetEntity? now;
-        try {
-          now = await get(id);
-        } catch (_) {
-          result[id] = 'unknown';
-          await store.setQueueStatus(id, 'unknown');
-          continue;
-        }
-        final confirmed =
-            afterPermission == currentPermission &&
-            (now == null || now.isTrashed);
-        if (confirmed) {
-          result[id] = 'confirmedRemoved';
-          await store.confirmRemoval(id);
+        if (usesPhotoKit) {
+          // The plugin collapses cancellation and failure into the same empty list.
+          final outcome = await _review.invokeMethod<String>(
+            'delete',
+            batchIds,
+          );
+          if (outcome == 'completed') {
+            accepted.addAll(batchIds);
+          } else if (outcome == 'cancelled' || outcome == 'failed') {
+            unconfirmed = outcome!;
+          }
         } else {
-          result[id] = 'unknown';
-          await store.setQueueStatus(id, 'unknown');
+          final returned = Platform.isAndroid && usesTrash
+              ? await PhotoManager.editor.android.moveToTrash(batch)
+              : await PhotoManager.editor.deleteWithIds(batchIds);
+          accepted.addAll(returned);
+          // Android 10 can also return [] for a provider failure.
+          if (returned.isEmpty && usesTrash) unconfirmed = 'cancelled';
         }
+        if (accepted.isNotEmpty && await permission() != currentPermission) {
+          accepted.clear();
+        }
+        final verified = <String>{};
+        for (final id in accepted.intersection(batchIds.toSet())) {
+          final now = await _presence(id);
+          // Limited access can hide an item without removing it. Only an
+          // explicit trash flag or a matched PhotoKit change can resolve that.
+          if (now == _Presence.trashed ||
+              (now == _Presence.absent &&
+                  (currentPermission.isAuth || usesPhotoKit))) {
+            verified.add(id);
+          }
+        }
+        if (verified.isNotEmpty && await permission() == currentPermission) {
+          for (final id in verified) {
+            await store.confirmRemoval(id);
+            result[id] = 'confirmedRemoved';
+          }
+        }
+      } catch (_) {
+        // Leave any unverified items in the queue, including callback failures.
+        unconfirmed = 'unknown';
+      }
+      for (final id in batchIds) {
+        if (result.containsKey(id)) continue;
+        result[id] = unconfirmed;
+        await store.setQueueStatus(
+          id,
+          unconfirmed == 'cancelled' ? 'queued' : 'unknown',
+        );
       }
     }
     return result;
