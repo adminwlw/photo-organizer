@@ -1265,6 +1265,10 @@ void main() {
     );
 
     expect(find.byKey(const Key('startup-brand')), findsOneWidget);
+    expect(
+      find.image(const AssetImage('assets/brand/mark.png')),
+      findsOneWidget,
+    );
 
     store.complete(StartupAppStore(database, onboarded: false));
     await tester.pump();
@@ -1308,14 +1312,17 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('release assets contain only the shared tutorial image', (
+  testWidgets('release assets contain only the logo and tutorial image', (
     tester,
   ) async {
     final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
     final resources = manifest.listAssets().where(
       (path) => path.startsWith('assets/'),
     );
-    expect(resources, ['assets/tutorial/travel.webp']);
+    expect(
+      resources,
+      unorderedEquals(['assets/brand/mark.png', 'assets/tutorial/travel.webp']),
+    );
   });
 
   final practice = find.byKey(const Key('tutorial-practice'));
@@ -3003,6 +3010,10 @@ void main() {
     expect(find.byKey(const Key('home-brand')), findsOneWidget);
     expect(find.byKey(const Key('home-large-title')), findsNothing);
     expect(find.byKey(const Key('home-brand-logo')), findsOneWidget);
+    expect(
+      find.image(const AssetImage('assets/brand/mark.png')),
+      findsOneWidget,
+    );
     expect(find.byKey(const Key('home-settings')), findsNothing);
     expect(find.byKey(const Key('home-tutorial')), findsOneWidget);
     expect(find.text('留影有序'), findsOneWidget);

@@ -1197,23 +1197,7 @@ class _StartupBrand extends StatelessWidget {
               key: const Key('startup-brand'),
               mainAxisSize: MainAxisSize.min,
               children: [
-                Container(
-                  width: 88,
-                  height: 88,
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [Color(0xFF35C9F2), Color(0xFF246BEB)],
-                    ),
-                    borderRadius: BorderRadius.circular(24),
-                  ),
-                  child: const Icon(
-                    Icons.photo_library_rounded,
-                    color: Colors.white,
-                    size: 46,
-                  ),
-                ),
+                const _SkyMark(size: 88),
                 const SizedBox(height: 16),
                 const Text(
                   '留影有序',

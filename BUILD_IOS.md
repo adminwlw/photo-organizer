@@ -4,10 +4,10 @@
 
 - App 名称：留影有序
 - Bundle ID：`com.sim360.albumcleaner.albumCleaner`
-- 版本：`0.2.8+72`
+- 版本：`0.2.9+73`
 - 最低系统：iOS 15.0
 - 照片权限说明已经写入 `ios/Runner/Info.plist`
-- 当前 App 图标仍为 Flutter 默认图标；正式上架前需要替换 `ios/Runner/Assets.xcassets/AppIcon.appiconset`。
+- App 图标和启动图采用 03-N6E「柔紫海蓝」。
 
 ## 免费生成无签名 IPA
 

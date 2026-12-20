@@ -137,52 +137,19 @@ Future<_ResumeData> _resumeFor(CleanerState app) async {
 }
 
 class _SkyMark extends StatelessWidget {
-  const _SkyMark({super.key});
+  const _SkyMark({super.key, this.size = 35});
+
+  final double size;
+
   @override
-  Widget build(BuildContext context) => SizedBox.square(
-    dimension: 35,
-    child: Stack(
-      alignment: Alignment.center,
-      children: [
-        Transform.translate(
-          offset: const Offset(-4, 2),
-          child: Transform.rotate(
-            angle: -.21,
-            child: Container(
-              width: 24,
-              height: 26,
-              decoration: BoxDecoration(
-                color: const Color(0xff70c6ff),
-                borderRadius: BorderRadius.circular(7),
-              ),
-            ),
-          ),
-        ),
-        Transform.translate(
-          offset: const Offset(3, -1),
-          child: Transform.rotate(
-            angle: .14,
-            child: Container(
-              width: 26,
-              height: 29,
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [Color(0xff63d5ff), Color(0xff125cf9)],
-                ),
-                borderRadius: BorderRadius.circular(7),
-                border: Border.all(color: Colors.white, width: 1.6),
-              ),
-              child: const Icon(
-                Icons.landscape_rounded,
-                size: 19,
-                color: Colors.white,
-              ),
-            ),
-          ),
-        ),
-      ],
+  Widget build(BuildContext context) => ClipRRect(
+    borderRadius: BorderRadius.circular(size * .23),
+    child: Image.asset(
+      'assets/brand/mark.png',
+      width: size,
+      height: size,
+      filterQuality: FilterQuality.medium,
+      excludeFromSemantics: true,
     ),
   );
 }
